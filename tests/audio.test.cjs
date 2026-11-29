@@ -55,7 +55,7 @@ worker.emit('message', { epoch: cold.epoch, status: 2 });
 assert.deepEqual(reports, []);
 run();
 assert.equal(messages.length, 2);
-assert.deepEqual(messages[1], { epoch: latestEpoch, lane: 0, hrtf: false, cue: CUE.preview, right: 0, up: 0, forward: -1, gain: 0.65, pitch: 1 });
+assert.deepEqual(messages[1], { epoch: latestEpoch, lane: 0, hrtf: false, cue: CUE.preview, right: 0, up: 0, forward: -1, gain: 1.3, pitch: 1 });
 worker.emit('message', { epoch: latestEpoch, status: 1 });
 assert.deepEqual(reports, ['Preview uses stereo and rear pitch.']);
 assert.equal(audio.isPrepared(true), true);
@@ -86,7 +86,7 @@ assert(audio.play(scene, true, CUE.wallBump, 0.9, [0, 0, 1], () => ready, null, 
 assert.equal(audio.play(scene, true, CUE.wallBump, 0.5, [1, 0, 0], () => true, null, 'bump'), false);
 run();
 const caveStop = messages.at(-1);
-assert.deepEqual([caveStop.lane, caveStop.cue, caveStop.gain, caveStop.pitch], [2, CUE.wallBump, 0.9, 0.8]);
+assert.deepEqual([caveStop.lane, caveStop.cue, caveStop.gain, caveStop.pitch], [2, CUE.wallBump, 1.8, 0.8]);
 worker.emit('message', { epoch: caveStop.epoch, status: 2 });
 assert.equal(Atomics.load(word, 2), caveStop.epoch);
 run();

@@ -109,7 +109,9 @@ struct Owner {
         p = normalized(p);
         const auto sound = static_cast<Cue>(cue);
         const double hrtf_pitch = hrtf_rate_scale(sound, p, pitch);
-        const bool rendered = use_hrtf && hrtf_ready && hrtf->render(samples, sound, p, gain, ready, hrtf_pitch);
+        // Wall bumps need extra headroom through HRTF, as in the Pixel Remaster Core.
+        const double hrtf_gain = sound == Cue::wall_bump ? gain * 2.0 : gain;
+        const bool rendered = use_hrtf && hrtf_ready && hrtf->render(samples, sound, p, hrtf_gain, ready, hrtf_pitch);
         if (!rendered && !stereo_cue(samples, sound, p, gain, ready, pitch)) return 0;
         if (!device->publish(epoch, std::move(samples), lane)) return ready() ? -1 : 0;
         return rendered ? 2 : 1;
@@ -168,7 +170,7 @@ Value play(Env env, Info info) {
         !std::isfinite(pitch) ||
         pitch < (lane >= soundscape_begin && lane < player_step_begin && cue == static_cast<int>(Cue::footstep) ? 0.64 : 0.75) ||
         pitch > 1.25 ||
-        !std::isfinite(gain) || gain < 0.0 || gain > 1.0) return number(*owner, -1);
+        !std::isfinite(gain) || gain < 0.0 || gain > max_cue_gain) return number(*owner, -1);
     try { return number(*owner, owner->play(epoch, hrtf == 1, cue, p, gain, pitch, lane)); }
     catch (...) { return number(*owner, -1); }
 }

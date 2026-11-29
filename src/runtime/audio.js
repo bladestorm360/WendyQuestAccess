@@ -13,6 +13,8 @@ const SOUNDSCAPE_START = 6;
 const SOUNDSCAPE_VOICES = 5;
 const PLAYER_STEP_START = SOUNDSCAPE_START + SOUNDSCAPE_VOICES;
 const WALL_DEADLINE = PLAYER_STEP_START + 2;
+const PERCENT_SCALE = 2;
+const MAX_GAIN = 4;
 
 function createAudio(host) {
     let generation = null;
@@ -137,6 +139,9 @@ function createAudio(host) {
         if (lane === 0 && source !== 'soundscape' && cue !== CUE.prepare) retire(scene, 'soundscape');
         if (!generation) generation = new Int32Array(new SharedArrayBuffer((WALL_DEADLINE + 1) * Int32Array.BYTES_PER_ELEMENT));
         const [right, up, forward] = bearing;
+        // Callers pass percent / 100. Match the Pixel Remaster Core scale,
+        // where 50 percent is unity and 100 percent doubles it.
+        gain = Math.min(MAX_GAIN, gain * PERCENT_SCALE);
         active[lane] = pending[lane] = {
             epoch: ++nextEpoch, lane, scene, source, hrtf, cue, right, up, forward, gain, pitch, ready, complete
         };

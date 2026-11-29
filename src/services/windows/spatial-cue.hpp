@@ -15,6 +15,10 @@ constexpr int render_frames = cue_frames + 256;
 constexpr double rear_pitch = 0.72;
 constexpr double route_rear_pitch = 0.88;
 constexpr double tau = 6.283185307179586;
+// Cue gains follow the Pixel Remaster Core scale: a 50 percent setting is
+// unity (1.0) and 100 percent doubles it. HRTF adds a 2x listener master.
+constexpr double max_cue_gain = 4.0;
+constexpr float hrtf_listener_gain = 2.0f;
 enum class Cue : int {
     preview, wall_bump, wall_brush, beacon_pulse, beacon_turn, beacon_arrival, cave_go,
     entity_person, entity_exit, entity_door, entity_stairs, entity_treasure, entity_object, entity_checkpoint,
