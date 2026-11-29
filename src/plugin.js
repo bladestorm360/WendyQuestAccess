@@ -352,7 +352,8 @@ function boot(root, nodeRequire, nodeProcess) {
                 }
                 if (master || value.soundscape !== audioPreferences.soundscape) soundscape.leave();
                 if (master || value.battleTiming !== audioPreferences.battleTiming ||
-                    value.battleTimingVolume !== audioPreferences.battleTimingVolume) battleCues.retire();
+                    value.battleTimingVolume !== audioPreferences.battleTimingVolume ||
+                    value.battleTimingOffset !== audioPreferences.battleTimingOffset) battleCues.retire();
                 if (value.enabled !== audioPreferences.enabled || value.narration !== audioPreferences.narration)
                     narration.cancel();
                 audioPreferences = value;
@@ -368,10 +369,10 @@ function boot(root, nodeRequire, nodeProcess) {
                 if ((root.Graphics._wqaWallEnabled || root.Graphics._wqaFootstepsEnabled || root.Graphics._wqaCaveTimingEnabled) && field.ready(scene))
                     root.WendyQuestAccessFieldReady(scene);
             },
-            previewAudio(owner, hrtf, bearing, report, cue, gain, pitch) {
+            previewAudio(owner, hrtf, bearing, report, cue, gain, pitch, timing) {
                 const panel = owner.group;
                 return audio.preview(owner.scene, hrtf, bearing, () =>
-                    owner.group === panel && controlContext() === owner && !host.screenFading(), report, audio.cues[cue], gain, pitch);
+                    owner.group === panel && controlContext() === owner && !host.screenFading(), report, audio.cues[cue], gain, pitch, timing);
             },
             suspend(scene) {
                 battleSpeech.leave(scene);

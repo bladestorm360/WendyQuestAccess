@@ -3178,7 +3178,8 @@ def main():
                     'Increase wall bump volume, 50 percent', 'Footstep sounds, on', 'Decrease footstep volume, 50 percent',
                     'Increase footstep volume, 50 percent', 'Navigation beacon, on', 'Decrease beacon volume, 65 percent',
                     'Increase beacon volume, 65 percent', 'Battle timing assist, off',
-                    'Decrease battle timing volume, 65 percent', 'Increase battle timing volume, 65 percent'] or reloaded.get('soundscape') != [
+                    'Decrease battle timing volume, 65 percent', 'Increase battle timing volume, 65 percent',
+                    'Battle strike earlier, offset 0 milliseconds', 'Battle strike later, offset 0 milliseconds'] or reloaded.get('soundscape') != [
                     'Soundscape, on', 'Decrease volume, 35 percent', 'Exits, off']:
             raise RuntimeError(f'NW settings did not survive restart in the isolated profile: {reloaded}')
         if reloaded.get('narration') != ['Cutscene descriptions, on', 'Decrease cutscene description volume, 55 percent',

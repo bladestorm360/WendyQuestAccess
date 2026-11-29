@@ -34,6 +34,7 @@ function normalizeAudio(value) {
     const beaconVolume = value?.beaconVolume;
     const caveVolume = value?.caveVolume;
     const battleVolume = value?.battleTimingVolume;
+    const battleOffset = value?.battleTimingOffset;
     return { enabled: value?.enabled !== false, hrtf: value?.hrtf !== false, wall: value?.wall === true,
         wallVolume: Number.isInteger(volume) && volume >= 0 && volume <= 100 ? volume : 65,
         wallBump: value?.wallBump === true,
@@ -47,10 +48,15 @@ function normalizeAudio(value) {
         caveVolume: Number.isInteger(caveVolume) && caveVolume >= 0 && caveVolume <= 100 ? caveVolume : 65,
         battleTiming: value?.battleTiming !== false,
         battleTimingVolume: Number.isInteger(battleVolume) && battleVolume >= 0 && battleVolume <= 100 ? battleVolume : 65,
+        // Milliseconds added to the count-in strike; positive is later.
+        battleTimingOffset: Number.isInteger(battleOffset) && Math.abs(battleOffset) <= BATTLE_OFFSET.max ? battleOffset : 0,
         soundscape: normalizeSoundscape(value?.soundscape),
         narration: normalizeNarration(value?.narration) };
 }
 
+const BATTLE_OFFSET = Object.freeze({ step: 10, max: 150 });
+// The rhythm of a normal 800 ms sweep: two ticks 300 ms apart, then the strike.
+const COUNT_IN_PREVIEW = Object.freeze({ strikeIn: 660, ticks: 2, interval: 300 });
 const NARRATION_SPEED = Object.freeze({ min: 80, max: 250, defaultValue: 200 });
 
 function normalizeNarration(value) {
@@ -295,7 +301,7 @@ function createSettingsMenu(root, host) {
             Battle: [
                 'Confirm to start the timing meter. Confirm again for power, then for accuracy.',
                 'Turn on Automatic perfect timing under Battle to press in each perfect band automatically, including Frozen ice breaking. Choose the action and start its meter yourself. It defaults off.',
-                'Turn on Battle timing assist under Audio for one note when a perfect window opens. Press Confirm at the note. Frozen gives an ice-breaking note first, then the normal timing note after the pause.',
+                'Turn on Battle timing assist under Audio for a count-in on each timing meter: two ticks, then a strike on the middle of the perfect window. Press Confirm on the strike, in rhythm. If you land early or late, move the strike with Battle strike earlier or later. Frozen gives a count-in for breaking the ice first, then one for the normal window after the pause.',
                 'Use Read details ' + gestureName(keys.details) + ' to describe selected enemies and read their displayed HP and conditions.',
                 'At battle commands, Read details describes the active fighter. In Special, move through the rows to hear locked levels. Read details repeats a level or reads the selected ability’s help. Hold Shift with that key to describe the fighter or companion.',
                 'Read Wendy’s status ' + gestureName(keys.wendyStatus) + '.'
@@ -347,12 +353,12 @@ function createSettingsMenu(root, host) {
         (selection==='descriptionVoice'?descriptionVoice:selection === 'language' ? languageButton : focused).focus();
     }
 
-    function previewAudio(owner, bearing, cue, gain, pitch) {
+    function previewAudio(owner, bearing, cue, gain, pitch, timing) {
         if (loading || saving) return;
         if (!audio.enabled) return status(owner, 'Mod sounds are off.');
         if (gain === 0) return status(owner, 'This cue’s volume is zero.');
         status(owner, 'Preparing audio preview.');
-        if (!host.previewAudio(owner, audio.hrtf, bearing, text => status(owner, text), cue, gain, pitch)) status(owner, '');
+        if (!host.previewAudio(owner, audio.hrtf, bearing, text => status(owner, text), cue, gain, pitch, timing)) status(owner, '');
     }
 
     function showSoundscape(owner, selection = 'enabled', category = '') {
@@ -439,6 +445,10 @@ function createSettingsMenu(root, host) {
                 update('battleLower', { ...audio, battleTimingVolume: Math.max(0, audio.battleTimingVolume - 10) })),
             battleRaise: button(owner, `Increase battle timing volume, ${audio.battleTimingVolume} percent`, () =>
                 update('battleRaise', { ...audio, battleTimingVolume: Math.min(100, audio.battleTimingVolume + 10) })),
+            battleEarlier: button(owner, `Battle strike earlier, offset ${audio.battleTimingOffset} milliseconds`, () =>
+                update('battleEarlier', { ...audio, battleTimingOffset: Math.max(-BATTLE_OFFSET.max, audio.battleTimingOffset - BATTLE_OFFSET.step) })),
+            battleLater: button(owner, `Battle strike later, offset ${audio.battleTimingOffset} milliseconds`, () =>
+                update('battleLater', { ...audio, battleTimingOffset: Math.min(BATTLE_OFFSET.max, audio.battleTimingOffset + BATTLE_OFFSET.step) })),
             narration: button(owner, `Cutscene descriptions, ${audio.narration.enabled ? 'on' : 'off'}`, () =>
                 update('narration', { ...audio, narration: { ...audio.narration, enabled: !audio.narration.enabled } }))
         };
@@ -472,7 +482,7 @@ function createSettingsMenu(root, host) {
         owner.heading.textContent = 'Sound previews';
         owner.status.textContent = loading ? 'Loading settings' : '';
         owner.contents.textContent = '';
-        const preview = (bearing, cue, gain, pitch) => previewAudio(owner, bearing, cue, gain, pitch);
+        const preview = (bearing, cue, gain, pitch, timing) => previewAudio(owner, bearing, cue, gain, pitch, timing);
         button(owner, 'Preview wall tone ahead', () => preview([0, 0, 1], 'wallNorth', audio.wallVolume / 100));
         button(owner, 'Preview wall tone on the right', () => preview([1, 0, 0], 'wallEast', audio.wallVolume / 100));
         button(owner, 'Preview wall tone behind', () => preview([0, 0, -1], 'wallSouth', audio.wallVolume / 100));
@@ -484,6 +494,7 @@ function createSettingsMenu(root, host) {
         button(owner, 'Preview beacon arrival', () => preview([0, 0, 1], 'beaconArrival', audio.beaconVolume / 100));
         button(owner, 'Preview battle power tone', () => preview([0, 0, 1], 'battlePower', audio.battleTimingVolume / 100, HIT_NOTE_PITCH));
         button(owner, 'Preview battle accuracy tone', () => preview([0, 0, 1], 'battleAccuracy', audio.battleTimingVolume / 100, HIT_NOTE_PITCH));
+        button(owner, 'Preview battle count-in', () => preview([0, 0, 1], 'battlePower', audio.battleTimingVolume / 100, HIT_NOTE_PITCH, COUNT_IN_PREVIEW));
         for (const [direction, bearing] of AUDIO_PREVIEWS) {
             button(owner, `Preview ${direction}`, () => preview(bearing));
         }

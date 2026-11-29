@@ -169,4 +169,30 @@ bool stereo_cue(Stereo& output, Cue cue, Bearing bearing, double gain, Ready rea
     }
     return ready();
 }
+
+// Battle count-in: `ticks` softer lead notes `interval_frames` apart, then the
+// strike cue at `strike_frame`, all in one clip so the beat spacing is exact.
+// Ticks already in the past are dropped. Centred, so HRTF adds nothing.
+constexpr int max_count_in_frames = rate * 3;
+constexpr double count_in_tick_level = 0.55;
+constexpr int max_count_in_ticks = 2;
+
+template<class Ready>
+bool count_in(Stereo& output, Cue cue, double gain, int strike_frame, int ticks, int interval_frames, Ready ready) {
+    if (strike_frame < 0 || strike_frame > max_count_in_frames || ticks < 0 || ticks > max_count_in_ticks) return false;
+    const Bearing ahead{0, 0, 1};
+    Stereo strike{}, tick{};
+    if (!stereo_cue(strike, cue, ahead, gain, ready)) return false;
+    if (ticks > 0 && !stereo_cue(tick, Cue::battle_lead, ahead, gain * count_in_tick_level, ready)) return false;
+    output.assign(2 * static_cast<size_t>(strike_frame) + strike.size(), 0);
+    const auto add = [&](const Stereo& sound, int frame) {
+        const size_t at = 2 * static_cast<size_t>(frame);
+        for (size_t i = 0; i < sound.size() && at + i < output.size(); ++i)
+            output[at + i] = static_cast<std::int16_t>(std::clamp(output[at + i] + sound[i], -32768, 32767));
+    };
+    for (int k = ticks; k >= 1; --k)
+        if (const int frame = strike_frame - k * interval_frames; frame >= 0) add(tick, frame);
+    add(strike, strike_frame);
+    return ready();
+}
 }

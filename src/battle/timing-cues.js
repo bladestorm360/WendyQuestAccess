@@ -5,9 +5,53 @@ const { battlePresented, visibleSprite } = require('./presentation');
 const MAX_REQUEST_MS = 48;
 const SOURCE = 'battleTiming';
 const HIT_NOTE_PITCH = 1;
+// Count-in: two ticks, then the strike on the centre of the perfect band.
+// The player presses on the strike by rhythm instead of reacting to it.
+const COUNT_TICKS = 2;
+const MEASURE_MS = 100;       // steady sweep measured before predicting
+const WOBBLE_MEASURE_MS = 250; // a wobbling sweep averages over its swing
+const DISPATCH_MS = 60;       // worker hand-off and rendering before the first tick
+const MAX_INTERVAL_MS = 300;
+const MIN_INTERVAL_MS = 120;
 
 function inPerfectWindow(progress, start, end, limit, ice = false) {
     return start < end && (ice ? progress > start : progress >= start) && progress <= end && progress < limit && progress < 1;
+}
+
+// Centre of the reachable perfect band, or null when it cannot be reached.
+function bandCentre(start, end, limit) {
+    const top = Math.min(end, limit, 1);
+    return start < top ? (start + top) / 2 : null;
+}
+
+// Milliseconds from now to the middle of the presses that score perfect.
+// The game reads a press on its next update, so a press counts when it falls
+// after the last update before the band and by the last update inside it.
+// With a known update cadence, aim at the middle of that span; otherwise
+// aim at the band's centre. A narrow band may hold only two updates.
+function pressCentre(progress, rate, start, end, limit, ice, frameMs) {
+    const top = Math.min(end, limit, 1);
+    if (frameMs > 0) {
+        const step = rate * frameMs;
+        const inside = value => (ice ? value > start : value >= start) && value <= end && value < limit && value < 1;
+        let first = Math.max(1, Math.ceil((start - progress) / step));
+        while (first > 1 && inside(progress + (first - 1) * step)) first--;
+        while (!inside(progress + first * step) && progress + first * step <= top) first++;
+        if (inside(progress + first * step)) {
+            let last = first;
+            while (inside(progress + (last + 1) * step)) last++;
+            return ((first - 1) + last) / 2 * frameMs;
+        }
+    }
+    return start < top ? ((start + top) / 2 - progress) / rate : null;
+}
+
+// Plan the count-in for a strike due in `centreMs`.
+function planCountIn(centreMs, offsetMs) {
+    const strikeIn = centreMs + offsetMs;
+    if (!(strikeIn > 0)) return null;
+    const interval = Math.min(MAX_INTERVAL_MS, (strikeIn - DISPATCH_MS) / COUNT_TICKS);
+    return interval >= MIN_INTERVAL_MS ? { strikeIn, ticks: COUNT_TICKS, interval } : { strikeIn, ticks: 0, interval: 0 };
 }
 
 function createBattleCues(root, host, audio, preferences) {
@@ -33,6 +77,58 @@ function createBattleCues(root, host, audio, preferences) {
         owner.scene._wqaBattleCueActive = false;
         if (owner.action) owner.action._wqaBattleCueActive = false;
         owner = null;
+    }
+
+    // One note per band. A plan turns it into the count-in clip; without one
+    // it is the immediate note used when the sweep cannot be measured in time.
+    function emit(current, scene, action, phase, ice, plan) {
+        const config = enabled();
+        if (!config || !ready(scene, action)) return retire(scene);
+        current.emitted = current.open = true;
+        const cue = phase === 0 ? audio.cues.battlePower : audio.cues.battleAccuracy;
+        // The request must reach the output before its first sound is due.
+        const expires = host.now() + (plan ? Math.max(MAX_REQUEST_MS, plan.strikeIn - plan.ticks * plan.interval) : MAX_REQUEST_MS);
+        audio.play(scene, config.hrtf, cue, config.battleTimingVolume / 100,
+            [0, 0, 1],
+            () => owner === current && current.phase === phase && current.ice === ice && current.open &&
+                host.now() < expires && ready(scene, action), undefined, SOURCE, HIT_NOTE_PITCH, 0, undefined,
+            plan || undefined);
+    }
+
+    // Measure the native progress rate, then schedule the count-in so the
+    // strike lands on the centre of the perfect band. A least-squares line
+    // through the sweep's samples is exact for a steady meter and averages
+    // out a wobbling one, which measures for longer.
+    function countIn(current, scene, action, phase, ice, progress, start, end, limit) {
+        const time = host.now();
+        const previous = current.last;
+        current.last = { progress, time };
+        if (current.emitted) {
+            // Past the band: stop admitting the request but let the strike ring out.
+            if (progress > end || progress >= limit || progress >= 1) current.open = false;
+            return;
+        }
+        const centre = bandCentre(start, end, limit);
+        if (centre === null) return;
+        const fit = current.first ??= { time, n: 0, t: 0, p: 0, tt: 0, tp: 0 };
+        const t = time - fit.time;
+        fit.n++; fit.t += t; fit.p += progress; fit.tt += t * t; fit.tp += t * progress;
+        const spread = fit.n * fit.tt - fit.t * fit.t;
+        const rate = spread > 0 ? (fit.n * fit.tp - fit.t * fit.p) / spread : 0;
+        const immediate = () => { if (inPerfectWindow(progress, start, end, limit, ice)) emit(current, scene, action, phase, ice, null); };
+        if (!(rate > 0)) return immediate();
+        // The fitted position, not the raw sample, carries the wobble's average.
+        const fitted = (fit.p - rate * fit.t) / fit.n + rate * t;
+        if (fitted > centre) return immediate();
+        // A steady meter stops measuring early when waiting would only shorten
+        // the beat. A wobbling one needs its whole swing for a usable average.
+        if (action._params?.wobbleAmount ? t < WOBBLE_MEASURE_MS :
+            t < MEASURE_MS && (centre - fitted) / rate > DISPATCH_MS + COUNT_TICKS * MAX_INTERVAL_MS) return;
+        const offset = enabled()?.battleTimingOffset || 0;
+        const frameMs = previous ? time - previous.time : 0;
+        const plan = planCountIn(pressCentre(fitted, rate, start, end, limit, ice, frameMs), offset);
+        if (!plan) return immediate();
+        emit(current, scene, action, phase, ice, plan);
     }
 
     function endSweep(scene, action) {
@@ -70,42 +166,24 @@ function createBattleCues(root, host, audio, preferences) {
                 current.phase = phase;
                 current.ice = ice;
                 current.emitted = false;
-                current.accuracyProgress = undefined;
+                current.first = current.last = undefined;
             }
             // Frozen ends the sweep at the ice edge unless that earlier band
             // receives a press. Its start is exclusive in the native branch.
             // After a real break, the native pause closes audio before the
             // later perfect band gets its own one-note ownership.
             if (ice) { start = iceStart;end = iceEnd; }
-            // The cue is observed after native input. Lead a steady accuracy
-            // sweep by one measured increment so the next input check can use
-            // the opening of the band's native window.
-            let opening = false;
-            if (phase === 1) {
-                const advance = progress - current.accuracyProgress;
-                current.accuracyProgress = blocked ? undefined : progress;
-                opening = (ice ? progress <= start : progress < start) && advance > 0 && !action._params?.wobbleAmount &&
-                    inPerfectWindow(progress + advance, start, end, limit, ice);
+            // Accepted input and the Frozen pause block the sweep. Retire the
+            // count-in and measure the speed again once it moves.
+            if (blocked) {
+                current.first = current.last = undefined;
+                return endSweep(scene, action);
             }
-            if (blocked || (!opening && !inPerfectWindow(progress, start, end, limit, ice))) {
-                endSweep(scene, action);
-                return;
-            }
-            // Wobble may re-enter. Each ice or perfect band gets one note.
-            if (current.emitted) return;
-            const config = enabled();
-            if (!config || !ready(scene, action)) return retire(scene);
-            current.emitted = current.open = true;
-            const cue = phase === 0 ? audio.cues.battlePower : audio.cues.battleAccuracy;
-            const expires = host.now() + MAX_REQUEST_MS;
-            audio.play(scene, config.hrtf, cue, config.battleTimingVolume / 100,
-                [0, 0, 1],
-                () => owner === current && current.phase === phase && current.ice === ice && current.open &&
-                    host.now() < expires && ready(scene, action), undefined, SOURCE, HIT_NOTE_PITCH);
+            countIn(current, scene, action, phase, ice, progress, start, end, limit);
         },
         endSweep,
         retire
     };
 }
 
-module.exports = { createBattleCues, HIT_NOTE_PITCH };
+module.exports = { createBattleCues, HIT_NOTE_PITCH, planCountIn, pressCentre, COUNT_TICKS, MAX_INTERVAL_MS };

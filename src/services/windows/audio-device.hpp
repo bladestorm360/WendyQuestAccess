@@ -48,11 +48,21 @@ inline uint32_t unix_ms() {
     return static_cast<uint32_t>((ticks.QuadPart - 116444736000000000ULL) / 10000);
 }
 
+// Wall-clock milliseconds on the same clock as JavaScript's Date.now().
+inline double unix_ms_exact() {
+    FILETIME time{};
+    GetSystemTimePreciseAsFileTime(&time);
+    ULARGE_INTEGER ticks{};
+    ticks.LowPart = time.dwLowDateTime;
+    ticks.HighPart = time.dwHighDateTime;
+    return (ticks.QuadPart - 116444736000000000ULL) / 10000.0;
+}
+
 class Device {
 #define WQA_SDL(X) X(SDL_GetVersion) X(SDL_IsMainThread) X(SDL_SetMainReady) X(SDL_SetHint) X(SDL_InitSubSystem) \
     X(SDL_QuitSubSystem) X(SDL_OpenAudioDeviceStream) X(SDL_ResumeAudioStreamDevice) X(SDL_DestroyAudioStream) \
     X(SDL_LockAudioStream) X(SDL_UnlockAudioStream) X(SDL_PutAudioStreamData) \
-    X(SDL_SetAudioStreamGetCallback)
+    X(SDL_SetAudioStreamGetCallback) X(SDL_GetAudioStreamDevice) X(SDL_GetAudioDeviceFormat)
 #define FIELD(name) decltype(&::name) name##_ = nullptr;
     WQA_SDL(FIELD)
 #undef FIELD
@@ -60,6 +70,7 @@ class Device {
     SDL_AudioStream* stream_ = nullptr;
     bool initialized_ = false;
     bool ready_ = false;
+    int latency_frames_ = 0;
     volatile LONG* word_;
     struct Voice {
         LONG epoch = 0;
@@ -165,6 +176,7 @@ public:
     }
 
     bool active() const { return ready_; }
+    int latency_frames() const { return latency_frames_; }
 
     bool open(const std::wstring& path, LONG epoch, int lane = 0) {
         if (!admitted(word_, epoch, lane) || GetModuleHandleW(L"SDL3.dll")) return false;
@@ -182,6 +194,12 @@ public:
         const SDL_AudioSpec format{SDL_AUDIO_S16, 2, rate};
         stream_ = SDL_OpenAudioDeviceStream_(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &format, nullptr, nullptr);
         if (!stream_ || !admitted(word_, epoch, lane)) return false;
+        // One device buffer separates a published clip from the speakers.
+        SDL_AudioSpec device_spec{};
+        int device_frames = 0;
+        if (SDL_GetAudioDeviceFormat_(SDL_GetAudioStreamDevice_(stream_), &device_spec, &device_frames) &&
+            device_spec.freq > 0 && device_frames > 0)
+            latency_frames_ = static_cast<int>(static_cast<long long>(device_frames) * rate / device_spec.freq);
         ready_ = SDL_ResumeAudioStreamDevice_(stream_);
         return ready_;
     }

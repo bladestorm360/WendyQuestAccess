@@ -282,6 +282,33 @@ int wmain(int argc, wchar_t** argv) {
     const auto expired = device.callbacks();
     std::this_thread::sleep_for(std::chrono::milliseconds(25));
     assert(device.callbacks() == expired);
+    {
+        // Battle count-in: two ticks 300 ms apart, then the strike, at exact
+        // frames. Ticks already in the past are dropped; a past strike fails.
+        const int strike = rate * 660 / 1000, interval = rate * 300 / 1000;
+        const auto onset = [](const Stereo& clip, int from) {
+            for (int i = from; i < static_cast<int>(clip.size() / 2); ++i)
+                if (clip[2 * i] != 0) return i;
+            return -1;
+        };
+        Stereo clip{};
+        assert(count_in(clip, Cue::battle_power, 0.65, strike, 2, interval, ready));
+        assert(clip.size() / 2 > static_cast<size_t>(strike));
+        const int first = onset(clip, 0), second = onset(clip, strike - interval - 8), hit = onset(clip, strike - 8);
+        assert(first >= strike - 2 * interval && first < strike - 2 * interval + 8);
+        assert(second >= strike - interval && second < strike - interval + 8);
+        assert(hit >= strike && hit < strike + 8);
+        Stereo tick_only{}, strike_only{};
+        assert(stereo_cue(tick_only, Cue::battle_lead, {0, 0, 1}, 0.65 * count_in_tick_level, ready));
+        assert(stereo_cue(strike_only, Cue::battle_power, {0, 0, 1}, 0.65, ready));
+        const auto peak = [](const Stereo& c) { int p = 0; for (auto s : c) p = std::max(p, std::abs(int(s))); return p; };
+        assert(peak(tick_only) < peak(strike_only));
+        Stereo late{};
+        assert(count_in(late, Cue::battle_power, 0.65, interval / 2, 2, interval, ready));
+        assert(onset(late, 0) >= interval / 2 && onset(late, 0) < interval / 2 + 8);
+        assert(!count_in(late, Cue::battle_power, 0.65, -1, 2, interval, ready));
+    }
+    std::puts("Verified the battle count-in: two softer ticks and the strike at exact frames, past ticks dropped.");
     std::puts("Verified the FFPR footstep sample and four wall samples with HRTF placement and stereo rear pitch.");
     std::puts("Verified periodic stereo/HRTF seams, concurrent footstep and wall voices, the 500 ms wall fade and independent expiry.");
     std::printf("Verified built-in HRTF, full rear-pitch fallback and SDL dummy output generation. Loopback init %.1f ms, five cues %.1f ms.\n",

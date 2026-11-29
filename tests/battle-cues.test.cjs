@@ -5,7 +5,7 @@ const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const { createBattleCues } = require('../src/battle/timing-cues');
+const { createBattleCues, planCountIn, pressCentre, COUNT_TICKS, MAX_INTERVAL_MS } = require('../src/battle/timing-cues');
 const { createAutomaticTiming } = require('../src/battle/automatic-timing');
 const { CUE } = require('../src/runtime/audio');
 
@@ -30,11 +30,13 @@ const audio = {
     cues: CUE,
     isPrepared: () => prepared,
     prepare(_scene, _hrtf, ready, complete) { preparedReady = ready; preparedComplete = complete; return true; },
-    play(_scene, hrtf, cue, gain, bearing, ready, _complete, _source, pitch) {
+    play(_scene, hrtf, cue, gain, bearing, ready, _complete, _source, pitch, _wallUntil, _voice, timing) {
         assert(ready());
         assert.equal(hrtf, true);
         assert.equal(gain, 0.65);
-        beats.push({ cue, at: now, progress: samples.at(-1)?.progress, bearing, pitch });
+        // The strike is the moment a player presses, in rhythm with the ticks.
+        beats.push({ cue, at: now, progress: samples.at(-1)?.progress, bearing, pitch, timing,
+            strike: now + (timing?.strikeIn || 0) });
         latest = ready;
         return true;
     },
@@ -85,7 +87,7 @@ function run(method, scenario, play) {
         InputPressed() {
             // Confirm is an edge: one physical response per heard cue.
             if (scenario.followCue && beats.length > cuePress &&
-                now - beats[cuePress].at >= (scenario.cueDelay || 0)) { cuePress++;actualPresses.push(now);return true; }
+                now - beats[cuePress].strike >= (scenario.cueDelay || 0)) { cuePress++;actualPresses.push(now);return true; }
             if (!press.length || now < press[0]) return false;
             press.shift();actualPresses.push(now);
             return true;
@@ -116,13 +118,13 @@ function check(method, scenario, cue) {
         assert.equal(result.beats.length, 0);
         return result;
     }
-    const first = result.samples.find(sample => !sample.blocked && sample.start < sample.end &&
-        sample.progress >= sample.start && sample.progress <= sample.end &&
-        sample.progress < sample.limit && sample.progress < 1);
-    assert(first);
-    const previous = result.samples[result.samples.indexOf(first) - 1];
-    const note = method === 'Accuracy' && previous && !previous.blocked ? previous : first;
-    assert.deepEqual(result.beats, [{ cue, at: note.at, progress: note.progress, bearing: [0, 0, 1], pitch: 1 }]);
+    assert.equal(result.beats.length, 1);
+    const [beat] = result.beats;
+    assert.deepEqual([beat.cue, beat.bearing, beat.pitch], [cue, [0, 0, 1], 1]);
+    const { start } = result.samples.at(-1);
+    assert(beat.progress < start, 'the count-in is scheduled before the band opens');
+    assert.equal(beat.timing.ticks, COUNT_TICKS);
+    assert(beat.timing.interval >= 120 && beat.timing.interval <= MAX_INTERVAL_MS);
     return result;
 }
 
@@ -141,17 +143,43 @@ for (const [method, scenario] of [['Power', ordinaryPower], ['Accuracy', mid]]) 
     assert(accepted && !frozen && progress >= start && progress <= end && progress < limit && progress < 1);
 }
 
+// A player pressing on the strike lands in the perfect band, even
+// 15 ms early or late. The sweep is 800 ms and a press is read next update.
+// An 800 ms sweep read every 1/60 s from 0.5: the 94-100% power band holds
+// the updates at 0.9583 and 0.9792, so a press counts after the 0.9375
+// update and by the 0.9792 one. Aim at their middle, 366.7 ms ahead.
+assert.equal(Math.round(pressCentre(0.5, 1 / 800, 0.94, 1, 1, false, 1000 / 60)), 367);
+assert.deepEqual(planCountIn(660, 0), { strikeIn: 660, ticks: 2, interval: 300 });
+assert.deepEqual(planCountIn(200, 0), { strikeIn: 200, ticks: 0, interval: 0 }, 'too little time for ticks');
+assert.equal(planCountIn(-5, 0), null);
+for (const [method, scenario] of [['Power', ordinaryPower], ['Accuracy', accuracy], ['Accuracy', mid],
+    ['Accuracy', { ...accuracy, lower: 0.897, upper: 0.947 }]]) {
+    for (const cueDelay of [-15, 0, 15]) {
+        const pressed = run('observed' + method, { ...scenario, press: [], followCue: true, cueDelay }, true);
+        const [progress, accepted] = pressed.outcome;
+        const { start, end } = pressed.samples.at(-1);
+        assert(accepted && progress >= start && progress <= end,
+            `${method} ${scenario.lower}-${scenario.upper} pressed ${cueDelay} ms off the strike reached ${progress}`);
+        assert.deepEqual(pressed.outcome, run('native' + method, { ...scenario, press: pressed.presses }, false).outcome);
+    }
+}
+
 // Blandhawk has a five-percent band. This legal roll ends at 94.7%.
-const narrow = { ...accuracy, lower: 0.897, upper: 0.947, press: [], followCue: true, cueDelay: 30 };
+// A wobbling meter still gets a count-in, aimed at its average sweep.
+for (const method of ['Power', 'Accuracy']) {
+    const wobble = { ...(method === 'Power' ? ordinaryPower : accuracy), settings: { Wobble: 0.35 }, press: [], followCue: true };
+    const result = run('observed' + method, wobble, true);
+    assert.equal(result.beats.length, 1);
+    assert.equal(result.beats[0].timing.ticks, COUNT_TICKS);
+    assert.deepEqual(result.outcome, run('native' + method, { ...wobble, followCue: false, press: result.presses }, false).outcome);
+    const { start, end } = result.samples.at(-1);
+    console.log(`Wobble ${method}: a press on the strike reached ${(result.outcome[0] * 100).toFixed(1)}% (band ${(start * 100).toFixed(1)}-${(end * 100).toFixed(1)}%).`);
+}
+// Pressing on its strike is checked with the other bands above.
+const narrow = { ...accuracy, lower: 0.897, upper: 0.947, press: [], followCue: true };
 const narrowAccuracy = run('observedAccuracy', narrow, true);
 assert.equal(narrowAccuracy.beats.length, 1);
-const [narrowResult, narrowAccepted] = narrowAccuracy.outcome;
-assert(narrowAccepted && narrowResult >= narrow.lower && narrowResult <= narrow.upper,
-    'A two-frame response to the accuracy cue reached ' + Math.floor(narrowResult * 100) + '%.');
-assert(narrowAccuracy.beats[0].progress < narrow.lower, 'the predicted opening uses the previous update');
-const promptAccuracy = run('observedAccuracy', { ...narrow, cueDelay: 0 }, true);
-assert(promptAccuracy.outcome[0] >= narrow.lower && promptAccuracy.outcome[0] <= narrow.upper,
-    'the earliest native response is inside the same window');
+assert(narrowAccuracy.beats[0].progress < narrow.lower, 'the count-in precedes the narrow band');
 
 const frozen = { ...ordinaryPower, settings: { Frozen: true }, press: [410, 1290] };
 // Frozen has two independent presses: break the ice, then the ordinary band.
@@ -192,8 +220,8 @@ for (const [stateId, name, flag] of [[39, 'Frosty', 'Frosty'], [11, 'Spicy', 'Sp
         const scenario = { ...mid, settings, press: [1060] };
         const result = check(method, scenario, cue);
         const normal = check(method, { ...scenario, settings: {} }, cue);
-        if (flag === 'Frosty') assert(result.beats[0].at > normal.beats[0].at + 100);
-        else assert.equal(result.beats[0].at, normal.beats[0].at);
+        if (flag === 'Frosty') assert(result.beats[0].strike > normal.beats[0].strike + 100);
+        else assert.equal(result.beats[0].strike, normal.beats[0].strike);
         // The narrow power band can close two updates after its first sample.
         const cueDelay = method === 'Accuracy' ? 30 : 0;
         const following = run('observed' + method, { ...scenario, press: [], followCue: true, cueDelay }, true);
@@ -220,7 +248,14 @@ assert(!soggyIce.outcome[2]);
 check('Power', { ...ordinaryPower, settings: { Soggy: true, Wobble: 0.35 }, press: [] });
 check('Power', { ...ordinaryPower, settings: { Bland: true }, press: [] });
 check('Accuracy', { ...accuracy, lower: 1, upper: 1 });
-check('Power', { ...ordinaryPower, press: [120] });
+{
+    // An early press ends the sweep; it retires the count-in already scheduled.
+    const early = { ...ordinaryPower, press: [120] };
+    const result = run('observedPower', early, true);
+    assert.deepEqual(result.outcome, run('nativePower', early, false).outcome);
+    assert(result.beats.length <= 1);
+    assert.equal(latest, null, 'an early press retires the count-in');
+}
 
 const lastAction = battle._currentActionCommand;
 cues.begin(scene, lastAction);
@@ -230,8 +265,8 @@ cues.sample(scene, lastAction, 0, 0.94, 0.94, 1, 1, false);
 assert(latest());
 now = 49;
 assert(!latest(), 'unsent audio requests expire before another native update');
-cues.sample(scene, lastAction, 0, 0.93, 0.94, 1, 1, false);
-assert.equal(latest, null, 'leaving the band retires active audio');
+cues.sample(scene, lastAction, 0, 0.93, 0.94, 1, 1, true);
+assert.equal(latest, null, 'a blocked sweep retires active audio');
 cues.sample(scene, lastAction, 0, 0.95, 0.94, 1, 1, false);
 assert.equal(beats.length, 1, 'wobble re-entry does not replay the note');
 cues.endSweep(scene, lastAction);
