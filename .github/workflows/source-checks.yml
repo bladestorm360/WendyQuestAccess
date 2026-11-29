@@ -12,6 +12,8 @@ jobs:
         run: |
           node tests/readme.test.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/runtime-compat.test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --check installer/engine.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m py_compile tools/package-release.py

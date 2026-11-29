@@ -183,7 +183,12 @@ function createFieldDiagnostics(root, host, nodeRequire, nodeProcess) {
         write(scene, { action, map: root.$gameMap?._mapId, from: [player?._x, player?._y], leg, result });
     }
 
-    return { denied, routed, caveTiming, capture, controlLost, fault };
+    // Why the pathfinder spoke "Map information unavailable".
+    function mapUnavailable(scene, row) {
+        write(scene, { action: 'mapUnavailable', ...row });
+    }
+
+    return { denied, routed, caveTiming, mapUnavailable, capture, controlLost, fault };
 }
 
 module.exports = { createFieldDiagnostics };

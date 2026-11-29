@@ -99,7 +99,13 @@ function nearestWestChillcrestExit(objects, y) {
         (!best || Math.abs(item.y - y) < Math.abs(best.y - y)) ? item : best, null);
 }
 
+// The reason the last capture returned null, for the field diagnostics log.
+let failure = null;
+const fail = reason => { failure = reason; return null; };
+const lastCaptureFailure = () => failure;
+
 function captureWorld(root, routing = true, label, scene, bookmarks = [], routesOnly = false, spoilers = false, questExitId) {
+    failure = null;
     const map = root.$gameMap;
     const player = root.$gamePlayer;
     const data = root.$dataMap;
@@ -110,13 +116,13 @@ function captureWorld(root, routing = true, label, scene, bookmarks = [], routes
     if (!Number.isInteger(id) || id < 1 || id > 999 || !Number.isInteger(width) || !Number.isInteger(height) ||
         width < 1 || height < 1 || count > MAX_CELLS || !Number.isInteger(scrollType) || scrollType < 0 || scrollType > 3 ||
         !Array.isArray(map._events) || map._events.length > MAX_EVENTS + 1 || !mode ||
-        !Number.isInteger(player._x) || !Number.isInteger(player._y)) return null;
+        !Number.isInteger(player._x) || !Number.isInteger(player._y)) return fail({ check: 'map', id, width, height, scrollType, events: map._events?.length, mode, x: player._x, y: player._y });
 
     const flags = routing ? root.$dataTilesets?.[map._tilesetId]?.flags : null;
     if (routing && (!Number.isInteger(map._tilesetId) || !Array.isArray(flags) || !Array.isArray(data.data) ||
-        data.data.length !== count * 6 || !Array.isArray(map._tileEvents) || !Array.isArray(map._vehicles))) return null;
+        data.data.length !== count * 6 || !Array.isArray(map._tileEvents) || !Array.isArray(map._vehicles))) return fail({ check: 'tiles', tileset: map._tilesetId, flags: Array.isArray(flags), layers: data.data?.length, cells: count });
     const terrain = routing ? terrainDelta(root.$gameTileChanges?.[id], data.data, flags, count) : null;
-    if (routing && !terrain) return null;
+    if (routing && !terrain) return fail({ check: 'tile changes', keys: Object.keys(root.$gameTileChanges?.[id] || {}).slice(0, 8) });
 
     const airshipAvailable = routing && id === 113 && mode === 'walk' && !!parkedVehicle(map, 'airship');
     const seenTorchReminder = id === 19 && root.$gameSwitches?.value?.(200);
@@ -129,7 +135,7 @@ function captureWorld(root, routing = true, label, scene, bookmarks = [], routes
         if (!event || (event._erased && mode !== 'airship' && !airshipAvailable)) continue;
         const { _eventId: eventId, _x: x, _y: y, _pageIndex: pageIndex, _trigger: trigger } = event;
         const entry = data.events[eventId];
-        if (!entry || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+        if (!entry || !Number.isFinite(x) || !Number.isFinite(y)) return fail({ check: 'event', event: event._eventId, x, y });
         const page = entry.pages[pageIndex];
         const action = pageHasInteraction(page) && !inactiveFloorScene(root, event, page) &&
             !(seenTorchReminder && REMINDERS.includes(eventId)) &&
@@ -137,7 +143,7 @@ function captureWorld(root, routing = true, label, scene, bookmarks = [], routes
         if (routing) {
             const box = event.blockerProperties;
             const rectangle = box ? [x + box.x1, y + box.y1, x + box.x2, y + box.y2] : undefined;
-            if (rectangle && !rectangle.every(Number.isFinite)) return null;
+            if (rectangle && !rectangle.every(Number.isFinite)) return fail({ check: 'event box', event: eventId, box: rectangle });
             const meltable = mode === 'walk' && action && trigger === 0 && (rectangle || event._priorityType === 1) &&
                 iceOpensPassage(entry, page);
             const meltChanges = meltable && iceMeltChanges(entry, page);
@@ -276,4 +282,4 @@ function captureWorld(root, routing = true, label, scene, bookmarks = [], routes
         ...(id === 19 && !routesOnly ? { salt: saltState(root) } : {}) } };
 }
 
-module.exports = { captureWorld, eventTarget, bookmarkId, includeSavedBookmarks, nearestWestChillcrestExit };
+module.exports = { captureWorld, lastCaptureFailure, eventTarget, bookmarkId, includeSavedBookmarks, nearestWestChillcrestExit };
