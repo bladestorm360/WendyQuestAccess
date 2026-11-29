@@ -190,7 +190,8 @@ function boot(root, nodeRequire, nodeProcess) {
         credits = createCredits(root, host, notifications, host.speechPreferences);
         fieldDiagnostics = createFieldDiagnostics(root, host, nodeRequire, nodeProcess);
         const { denied: fieldKeyDenied, routed: fieldRouteResult, caveTiming: caveTimingResult } = fieldDiagnostics;
-        field = createField(root, host, notifications, fieldRouteResult);
+        field = createField(root, host, notifications, fieldRouteResult,
+            (scene, row) => fieldDiagnostics?.mapUnavailable(scene, row));
         mapBanner = createMapBannerObserver(root, host, notifications, field.ready);
         interaction = createInteractionPrompt(root, host, field.interactionReady, notifications, field.appendInteraction);
         treasure = createTreasureReward(root, host, notifications);

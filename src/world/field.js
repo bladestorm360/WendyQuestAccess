@@ -1,6 +1,6 @@
 'use strict';
 
-const { captureWorld, eventTarget, bookmarkId, includeSavedBookmarks } = require('./snapshot');
+const { captureWorld, lastCaptureFailure, eventTarget, bookmarkId, includeSavedBookmarks } = require('./snapshot');
 const { fieldVitals, fieldVitalsVisible } = require('../battle/party-vitals');
 const { goldPaint, goldLabel } = require('../menus/shop');
 const { createFieldInspection } = require('./field-inspection');
@@ -109,7 +109,19 @@ function localLandingAvailable(map, mode, bookmark) {
     return map === 113 && bookmark.map === map && bookmark.mode === 'walk' && (mode === 'ship' || mode === 'airship');
 }
 
-function createField(root, host, notifications, routeDiagnostics = () => {}) {
+function createField(root, host, notifications, routeDiagnostics = () => {}, unavailableDiagnostics = () => {}) {
+    // Log why "Map information unavailable" was spoken: the failed capture
+    // check, or the error that stopped the request.
+    function unavailable(job, error) {
+        try {
+            const text = (value, limit) => typeof value === 'string' ? value.slice(0, limit) : undefined;
+            unavailableDiagnostics(job.scene, { request: job.action, map: root.$gameMap?._mapId,
+                reason: error ? undefined : lastCaptureFailure(),
+                error: error ? { name: text(error.name, 64), message: text(error.message, 1024), stack: text(error.stack, 4096) } : undefined });
+        } catch { /* Diagnostics never affect the request. */ }
+        return status(job, 'Map information unavailable');
+    }
+
     let shoreJourney = null;
     const salt = createSaltGuide(root);
     const cave = createCaveGuide(root, host.graphics);
@@ -1430,7 +1442,7 @@ function createField(root, host, notifications, routeDiagnostics = () => {}) {
         const motion = area ? null : captureMotion(root, host.graphics);
         if (!area && !motion) return status(job, [job.guide, 'Patrol timing is unavailable here.'].filter(Boolean).join(' '));
         const terrain = snapshot.live ? snapshot : captureWorld(root);
-        if (!terrain) return status(job, 'Map information unavailable');
+        if (!terrain) return unavailable(job);
         route(job, terrain, target, area, motion);
     }
 
@@ -1587,7 +1599,7 @@ function createField(root, host, notifications, routeDiagnostics = () => {}) {
         if (job.caveWalk) {
             if(job.caveWalk.solverToken && !solver.current(job.caveWalk.solverToken))return retire(job.scene);
             const snapshot = captureWorld(root, true);
-            if (!snapshot) return status(job, 'Map information unavailable.');
+            if (!snapshot) return unavailable(job);
             job.performed = true;
             if (snapshot.map === 200 && snapshot.x === 20 && snapshot.y === 18) job.caveWalk.distractionCrossing = false;
             if (job.chase) {
@@ -1608,7 +1620,7 @@ function createField(root, host, notifications, routeDiagnostics = () => {}) {
         const questExitId = job.changes.length ? undefined : owner.browser.selections.quests;
         const snapshot = captureWorld(root, filtering || routing && !timed || puzzleGuide, label, job.scene, bookmarks,
             false, preferences().spoilers === true, questExitId);
-        if (!snapshot) return status(job, 'Map information unavailable');
+        if (!snapshot) return unavailable(job);
         airshipJourney.decorate(job.scene, snapshot, browser);
         if (navigationRequest(job)) snapshot.bookmarks = bookmarks;
         if (filtering && snapshot.objects.length) {
@@ -1673,7 +1685,7 @@ function createField(root, host, notifications, routeDiagnostics = () => {}) {
             renderOwner = null;
             const job = active;
             if (!job) return;
-            try { perform(job); } catch { status(job, 'Map information unavailable'); }
+            try { perform(job); } catch (error) { unavailable(job, error); }
         });
     }
 
