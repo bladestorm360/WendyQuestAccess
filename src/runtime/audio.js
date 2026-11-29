@@ -13,6 +13,8 @@ const SOUNDSCAPE_START = 6;
 const SOUNDSCAPE_VOICES = 5;
 const PLAYER_STEP_START = SOUNDSCAPE_START + SOUNDSCAPE_VOICES;
 const WALL_DEADLINE = PLAYER_STEP_START + 2;
+const PERCENT_SCALE = 2;
+const MAX_GAIN = 4;
 
 function createAudio(host) {
     let generation = null;
@@ -98,8 +100,8 @@ function createAudio(host) {
                 worker.unref();
             }
             inFlight = request;
-            const { epoch, lane, hrtf, cue, right, up, forward, gain, pitch } = request;
-            worker.postMessage({ epoch, lane, hrtf, cue, right, up, forward, gain, pitch });
+            const { epoch, lane, hrtf, cue, right, up, forward, gain, pitch, strikeAt, ticks, interval, uniform } = request;
+            worker.postMessage({ epoch, lane, hrtf, cue, right, up, forward, gain, pitch, strikeAt, ticks, interval, uniform });
         } catch { failedWorker(); }
     }
 
@@ -109,7 +111,10 @@ function createAudio(host) {
         host.schedule(drain);
     }
 
-    function play(scene, hrtf, cue, gain, bearing, ready, complete, source = 'preview', pitch = 1, wallUntil = 0, voice) {
+    // timing: optional battle count-in { strikeIn, ticks, interval } in ms.
+    // strikeAt (wall-clock ms) may replace strikeIn; uniform gives every beat
+    // the strike sound, for the calibration metronome.
+    function play(scene, hrtf, cue, gain, bearing, ready, complete, source = 'preview', pitch = 1, wallUntil = 0, voice, timing) {
         if (!ready()) return false;
         const stop = active[IMPACT];
         if (source === 'bump' && stop?.source === 'caveStop' && stop.scene === scene && stop.ready()) return false;
@@ -137,8 +142,18 @@ function createAudio(host) {
         if (lane === 0 && source !== 'soundscape' && cue !== CUE.prepare) retire(scene, 'soundscape');
         if (!generation) generation = new Int32Array(new SharedArrayBuffer((WALL_DEADLINE + 1) * Int32Array.BYTES_PER_ELEMENT));
         const [right, up, forward] = bearing;
+        // Callers pass percent / 100. Match the Pixel Remaster Core scale,
+        // where 50 percent is unity and 100 percent doubles it.
+        gain = Math.min(MAX_GAIN, gain * PERCENT_SCALE);
+        // The count-in carries an absolute wall-clock strike time, so the
+        // addon can subtract the worker hand-off before rendering.
+        const countIn = lane === 0 && timing && (timing.strikeAt > 0 || timing.strikeIn > 0);
+        const strikeAt = countIn ? timing.strikeAt || Date.now() + timing.strikeIn : 0;
+        const ticks = countIn ? timing.ticks : 0;
+        const interval = countIn ? timing.interval : 0;
+        const uniform = countIn && timing.uniform ? 1 : 0;
         active[lane] = pending[lane] = {
-            epoch: ++nextEpoch, lane, scene, source, hrtf, cue, right, up, forward, gain, pitch, ready, complete
+            epoch: ++nextEpoch, lane, scene, source, hrtf, cue, right, up, forward, gain, pitch, strikeAt, ticks, interval, uniform, ready, complete
         };
         if (wallUntil) Atomics.store(generation, WALL_DEADLINE, wallUntil);
         Atomics.store(generation, lane, nextEpoch);
@@ -159,13 +174,13 @@ function createAudio(host) {
         prepare(scene, hrtf, ready, complete, source) {
             return play(scene, hrtf, CUE.prepare, 0, [0, 0, 1], ready, complete, source);
         },
-        preview(scene, hrtf, bearing, ready, report, cue = CUE.preview, gain = 0.65, pitch = 1) {
+        preview(scene, hrtf, bearing, ready, report, cue = CUE.preview, gain = 0.65, pitch = 1, timing) {
             return play(scene, hrtf, cue, gain, bearing, ready, status => {
                 if (status === 2) report('Preview uses HRTF.');
                 else if (status === 1) report(hrtf ?
                     'HRTF unavailable. Preview uses stereo and rear pitch.' : 'Preview uses stereo and rear pitch.');
                 else if (status < 0) report('Mod audio output unavailable.');
-            }, 'preview', pitch);
+            }, 'preview', pitch, 0, undefined, timing);
         }
     };
 }

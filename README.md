@@ -108,9 +108,11 @@ Autowalk is off initially. Manual movement stops it. Bookmarks and route readout
 - **Escape:** return to the parent menu, or close from the main menu.
 - **F8:** close settings directly.
 
-Speech, navigation, battle assistance, sound previews and individual audio levels are adjustable in F8. Some settings appear only where relevant. HRTF spatial audio and stereo playback are supported. Speech and mod sounds have independent switches.
+Speech, navigation, battle assistance, sound previews and individual audio levels are adjustable in F8. Some settings appear only where relevant. HRTF spatial audio and stereo playback are supported. Speech and mod sounds have independent switches. Audio levels match the author's FFPR Core mod: 50 percent plays a cue at its full level, and 100 percent doubles it.
 
 Enable optional **Cutscene descriptions** under Audio. Under **Speech, Visual description voice**, choose recorded speech or NVDA. Recorded speed and volume are adjustable; NVDA uses its own voice settings. Following automatic speech queues behind descriptions. Recorded descriptions continue across visual fades and pause during loading.
+
+**Battle timing assist** under Audio plays a count-in on each timing meter: two softer ticks, then a strike. Press Confirm on the strike, in rhythm. The strike falls in the perfect window. When the power hit is not perfect, accuracy has no perfect window and scores where the bar is, so its strike falls at about 93 percent, before the meter runs out. A perfect power hit still shows the bar's position, 95 to 97 percent; listen for Perfect, or Critical when both meters are perfect. **Calibrate battle timing** plays a steady beat: press Confirm on every beat, and the strike offset is set from your presses. **Battle strike earlier** and **later** adjust it by hand, and **Preview battle count-in** under Sound previews plays the rhythm.
 
 Battle timing assistance starts on for new profiles. Automatic perfect timing, autowalk, visual descriptions, Autodetail, menu indexing and automatic navigation sounds start off. Updates retain existing settings.
 

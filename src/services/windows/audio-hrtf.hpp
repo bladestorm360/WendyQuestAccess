@@ -12,7 +12,7 @@ namespace wqa::audio {
 class Hrtf {
 #define WQA_AL(X) X(alcGetProcAddress) X(alcIsExtensionPresent) X(alcCreateContext) X(alcDestroyContext) \
     X(alcCloseDevice) X(alcGetIntegerv) X(alcGetString) X(alGenBuffers) X(alBufferData) X(alGenSources) \
-    X(alSourcei) X(alSourcef) X(alSource3f) X(alSourcePlay) X(alSourceStop) X(alDistanceModel) X(alGetError)
+    X(alSourcei) X(alSourcef) X(alSource3f) X(alSourcePlay) X(alSourceStop) X(alDistanceModel) X(alGetError) X(alListenerf)
 #define FIELD(name) decltype(&::name) name##_ = nullptr;
     WQA_AL(FIELD)
 #undef FIELD
@@ -110,6 +110,10 @@ public:
         alDistanceModel_(AL_NONE);
         alGenSources_(1, &source_);
         alSourcei_(source_, AL_SOURCE_RELATIVE, AL_TRUE);
+        // OpenAL clamps source gain to 1 by default. Allow the Core's range
+        // and apply its 2x master after source gains.
+        alSourcef_(source_, AL_MAX_GAIN, static_cast<float>(max_cue_gain * 2.0));
+        alListenerf_(AL_GAIN, hrtf_listener_gain);
         available_ = alGetError_() == AL_NO_ERROR && ready();
         return available_;
     }

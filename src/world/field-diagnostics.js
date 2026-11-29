@@ -183,7 +183,13 @@ function createFieldDiagnostics(root, host, nodeRequire, nodeProcess) {
         write(scene, { action, map: root.$gameMap?._mapId, from: [player?._x, player?._y], leg, result });
     }
 
-    return { denied, routed, caveTiming, capture, controlLost, fault };
+    // One row per battle timing sweep: the band, the first samples and the
+    // count-in decision, for checking the assist against the player's game.
+    function battleTiming(scene, row) {
+        write(scene, { action: 'battleTiming', ...row });
+    }
+
+    return { denied, routed, caveTiming, battleTiming, capture, controlLost, fault };
 }
 
 module.exports = { createFieldDiagnostics };

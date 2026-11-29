@@ -87,6 +87,7 @@ def bundle():
         './battle/timing-cues': 'battle/timing-cues.js',
         './battle/automatic-timing': 'battle/automatic-timing.js',
         '../battle/timing-cues': 'battle/timing-cues.js',
+        '../battle/timing-calibration': 'battle/timing-calibration.js',
         './battle/action-log': 'battle/action-log.js',
         './battle/speech': 'battle/speech.js',
         './battle/skill-effects': 'battle/skill-effects.js',
