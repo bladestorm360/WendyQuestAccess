@@ -187,6 +187,17 @@ for (const method of ['Power', 'Accuracy']) {
     const { start, end } = result.samples.at(-1);
     console.log(`Wobble ${method}: a press on the strike reached ${(result.outcome[0] * 100).toFixed(1)}% (band ${(start * 100).toFixed(1)}-${(end * 100).toFixed(1)}%).`);
 }
+// A press just before the strike ends the sweep but must not silence the
+// count-in; otherwise the strike is only heard after late presses.
+{
+    let retired = 0;
+    const retire = audio.retire;
+    audio.retire = () => { retired++; retire(); };
+    const early = run('observedPower', { ...ordinaryPower, press: [], followCue: true, cueDelay: -30 }, true);
+    assert.equal(early.beats.length, 1);
+    assert.equal(retired, 0, 'the early press leaves the count-in playing');
+    audio.retire = retire;
+}
 // Pressing on its strike is checked with the other bands above.
 const narrow = { ...accuracy, lower: 0.897, upper: 0.947, press: [], followCue: true };
 const narrowAccuracy = run('observedAccuracy', narrow, true);
@@ -276,7 +287,7 @@ for (const cueDelay of [-15, 0, 15]) {
     const result = run('observedPower', early, true);
     assert.deepEqual(result.outcome, run('nativePower', early, false).outcome);
     assert(result.beats.length <= 1);
-    assert.equal(latest, null, 'an early press retires the count-in');
+    assert(!latest || !latest(), 'an early press stops admission of the count-in');
 }
 
 const lastAction = battle._currentActionCommand;
@@ -288,14 +299,15 @@ assert(latest());
 now = 49;
 assert(!latest(), 'unsent audio requests expire before another native update');
 cues.sample(scene, lastAction, 0, 0.93, 0.94, 1, 1, true);
-assert.equal(latest, null, 'a blocked sweep retires active audio');
+assert(latest && !latest(), 'a blocked sweep stops admission but lets the sound finish');
 cues.sample(scene, lastAction, 0, 0.95, 0.94, 1, 1, false);
 assert.equal(beats.length, 1, 'wobble re-entry does not replay the note');
 cues.endSweep(scene, lastAction);
 cues.sample(scene, lastAction, 1, 0.58, 0.45, 0.58, 1, false);
 assert.equal(beats.length, 2, 'the inclusive accuracy upper bound and independent phase are honored');
+const accuracyNote = latest;
 cues.sample(scene, lastAction, 1, 0.58, 0.45, 0.58, 1, true);
-assert.equal(latest, null, 'accepted input retires audio');
+assert(latest === accuracyNote && !latest(), 'accepted input stops admission; the playing note is not cut');
 cues.retire(scene);
 
 // The native ice start is exclusive; queued old-band audio cannot survive
@@ -306,7 +318,7 @@ assert.equal(beats.length,0);
 cues.sample(scene,lastAction,0,0.42,0.94,1,1,false,true,0.4,0.55);
 assert.equal(beats.length,1);const iceReady=latest;assert(iceReady());
 cues.sample(scene,lastAction,0,0.43,0.94,1,1,true,false,0.4,0.55);
-assert(!iceReady());assert.equal(latest,null);
+assert(!iceReady());
 cues.sample(scene,lastAction,0,0.95,0.94,1,1,false,false,0.4,0.55);
 assert.equal(beats.length,2);assert(!iceReady());
 cues.sample(scene,lastAction,0,0.96,0.94,1,1,false,false,0.4,0.55);

@@ -216,8 +216,10 @@ function createBattleCues(root, host, audio, preferences, diagnose) {
             // After a real break, the native pause closes audio before the
             // later perfect band gets its own one-note ownership.
             if (ice) { start = iceStart;end = iceEnd; }
-            // Accepted input and the Frozen pause block the sweep. Retire the
-            // count-in and measure the speed again once it moves.
+            // Accepted input and the Frozen pause block the sweep. Stop admitting
+            // the request and measure again once it moves, but let a playing
+            // count-in finish: a press just before the strike must not silence
+            // it, or the strike is only ever heard after a late press.
             if (blocked) {
                 if (current.trace && !current.trace.press && current.trace.samples.length) {
                     current.trace.press = { progress: round(progress), band: inPerfectWindow(progress, start, end, limit, ice),
@@ -225,7 +227,8 @@ function createBattleCues(root, host, audio, preferences, diagnose) {
                     report(scene, current, 'none');
                 }
                 current.first = current.last = undefined;
-                return endSweep(scene, action);
+                current.open = false;
+                return;
             }
             countIn(current, scene, action, phase, ice, progress, start, end, limit);
         },
