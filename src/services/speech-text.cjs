@@ -132,8 +132,11 @@ function formatSpeech(message) {
             }
             if (message.handoff === true) offsets.push('route stops at a floor event');
             if (message.outOfReach === true) offsets.push('out of reach');
+            const index = message.indexed === true && Number.isInteger(message.total) && message.total <= 256 &&
+                Number.isInteger(message.position) && message.position > 0 && message.position <= message.total ?
+                `${message.position} of ${message.total}` : '';
             text = message.patrolBearing === true ? offsets.join(', ') || 'Very close.' :
-                name && [category, name, message.directionsObtained === true ? 'already obtained directions' : '', ...offsets].filter(Boolean).join(', ');
+                name && [category, name, index, message.directionsObtained === true ? 'already obtained directions' : '', ...offsets].filter(Boolean).join(', ');
             break;
         }
         case 'timedDirections': {

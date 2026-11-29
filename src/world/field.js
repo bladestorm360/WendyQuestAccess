@@ -343,6 +343,9 @@ function createField(root, host, notifications, routeDiagnostics = () => {}) {
                 preferences().speakBeaconDestination;
             record = { ...record, name: speakDestination ? job.label : record.name, directionsOnly: !speakDestination };
         }
+        // Browsing the destination list follows Speech > Menu indexing: "3 of 12".
+        if (record.kind === 'fieldTarget' && job.listIndex && BROWSE.has(job.action) && host.speechPreferences?.()?.indexing === true)
+            record = { ...record, ...job.listIndex, indexed: true };
         record = puzzleSpeech(job,record);
         const publish=job.autoReadout && notifications.continue ? notifications.continue : notifications.open;
         speech = publish(record, () => (active === job || readout.current(job.readoutToken)) && ready(job.scene, moving) &&
@@ -1314,6 +1317,7 @@ function createField(root, host, notifications, routeDiagnostics = () => {}) {
         }
         const selected = owner.browser.selections[owner.browser.category];
         const result = browse(owner.browser, snapshot, job.changes);
+        if (result.target) job.listIndex = { position: result.position, total: result.total };
         job.quest = result.target?.quest;
         job.scene._wqaQuestNavigation = !!job.quest;
         if (!result.target) {
