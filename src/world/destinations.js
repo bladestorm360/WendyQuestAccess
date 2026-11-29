@@ -261,7 +261,8 @@ function browse(state, snapshot, changes) {
     const selection = state.selections[state.category];
     const target = items.find(item => item.id === selection) || items[0];
     state.selections[state.category] = target.id;
-    return { target, category: changes.some(action => action.endsWith('Category')) ||
+    // Position in the current category's order, for "3 of 12" with Menu indexing.
+    return { target, position: items.indexOf(target) + 1, total: items.length, category: changes.some(action => action.endsWith('Category')) ||
         (previousCategory && previousCategory !== state.category) ? CATEGORY_LABELS[state.category] : '' };
 }
 

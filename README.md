@@ -112,6 +112,8 @@ Speech, navigation, battle assistance, sound previews and individual audio level
 
 Enable optional **Cutscene descriptions** under Audio. Under **Speech, Visual description voice**, choose recorded speech or NVDA. Recorded speed and volume are adjustable; NVDA uses its own voice settings. Following automatic speech queues behind descriptions. Recorded descriptions continue across visual fades and pause during loading.
 
+**Menu indexing** under Speech adds the position, such as 3 of 12, to menus and to the destination list while you browse it. Each category counts its own destinations.
+
 Battle timing assistance starts on for new profiles. Automatic perfect timing, autowalk, visual descriptions, Autodetail, menu indexing and automatic navigation sounds start off. Updates retain existing settings.
 
 ### Game controller
