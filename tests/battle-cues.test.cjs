@@ -15,6 +15,7 @@ const methods = JSON.parse(execFileSync('python', ['-W', 'ignore::SyntaxWarning'
 const scene = { _active: true, _started: true, _wqaBattleStarted: true, _fadeDuration: 0, _fadeOpacity: 0 };
 const battle = { _phase: 'ActionCommand', _wqaDialogueBusy: false };
 const beats = [];
+const diagnostics = [];
 const samples = [];
 let prepared = true;
 let configuration = { enabled: true, hrtf: true, battleTiming: true, battleTimingVolume: 65 };
@@ -56,7 +57,7 @@ const c = vm.createContext({
     Lerp: (start, end, amount) => start + (end - start) * amount
 });
 const cues = createBattleCues(c, { manager: c.SceneManager, graphics: c.Graphics, hasFocus: () => true,
-    screenFading: () => false, now: () => now }, audio, () => configuration);
+    screenFading: () => false, now: () => now }, audio, () => configuration, (_scene, row) => diagnostics.push(row));
 c.WendyQuestAccessBattleCueSample = (scene, action, phase, progress, start, end, limit, blocked, frozen, iceStart, iceEnd) => {
     samples.push({ phase, progress, start, end, limit, blocked, frozen, iceStart, iceEnd, at: now });
     cues.sample(scene, action, phase, progress, start, end, limit, blocked, frozen, iceStart, iceEnd);
@@ -129,9 +130,20 @@ function check(method, scenario, cue) {
 }
 
 const ordinaryPower = { settings: {}, press: [790], lower: 0.9, upper: 1, iceStart: 0.4, iceEnd: 0.55 };
+diagnostics.length = 0;
 const ordinary = check('Power', ordinaryPower, CUE.battlePower);
 const accuracy = { ...ordinaryPower, press: [760] };
 check('Accuracy', accuracy, CUE.battleAccuracy);
+// The diagnostics record each sweep's band, first samples and decision.
+{
+    const rows = diagnostics.filter(row => row.decision?.kind);
+    assert(rows.some(row => row.phase === 0 && row.decision.kind === 'count-in'));
+    assert(rows.some(row => row.phase === 1 && row.decision.kind === 'count-in'));
+    assert(rows.every(row => row.samples.length > 0 && row.band.length === 3));
+    // Pressed rows carry where the bar was and the distance from the strike.
+    const pressed = rows.filter(row => row.press);
+    assert(pressed.length >= 2 && pressed.every(row => Number.isFinite(row.press.progress) && Number.isFinite(row.press.fromStrike)));
+}
 const mid = { ...accuracy, lower: 0.45, upper: 0.58, press: [690] };
 check('Accuracy', mid, CUE.battleAccuracy);
 
@@ -247,7 +259,17 @@ assert.equal(soggyIce.beats.length,1,'breaking ice does not invent an unavailabl
 assert(!soggyIce.outcome[2]);
 check('Power', { ...ordinaryPower, settings: { Soggy: true, Wobble: 0.35 }, press: [] });
 check('Power', { ...ordinaryPower, settings: { Bland: true }, press: [] });
-check('Accuracy', { ...accuracy, lower: 1, upper: 1 });
+// Accuracy after a non-perfect power hit has no band: the score is the bar's
+// position. The count-in aims at 93 percent, clear of the 35 percent timeout.
+for (const cueDelay of [-15, 0, 15]) {
+    const open = { ...accuracy, lower: 1, upper: 1, press: [], followCue: true, cueDelay };
+    const result = run('observedAccuracy', open, true);
+    assert.equal(result.beats.length, 1);
+    assert.equal(result.beats[0].timing.ticks, COUNT_TICKS);
+    const [progress, accepted] = result.outcome;
+    assert(accepted && progress >= 0.9 && progress < 0.97, `an open accuracy press ${cueDelay} ms off the strike reached ${progress}`);
+    assert.deepEqual(result.outcome, run('nativeAccuracy', { ...open, followCue: false, press: result.presses }, false).outcome);
+}
 {
     // An early press ends the sweep; it retires the count-in already scheduled.
     const early = { ...ordinaryPower, press: [120] };

@@ -171,7 +171,8 @@ function boot(root, nodeRequire, nodeProcess) {
         files = createFilesObserver(host, notifications);
         battleSpeech = createBattleSpeech(root, host, notifications);
         menus = createMenuObserver(root, host, battleSpeech, () => speechPreferences);
-        battleCues = createBattleCues(root, host, audio, () => audioPreferences);
+        battleCues = createBattleCues(root, host, audio, () => audioPreferences,
+            (scene, row) => fieldDiagnostics?.battleTiming(scene, row));
         automaticTiming = createAutomaticTiming(root, host, () => battlePreferences);
         const warmBattleAudio = scene => {
             try { battleCues.prepare(scene); } catch { battleCues.retire(scene); }

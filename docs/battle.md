@@ -124,6 +124,10 @@ The count-in predicts the band instead. [The observer](../src/battle/timing-cues
 
 [The addon](../src/services/windows/spatial-cue.hpp) renders ticks and strike as one clip, so their spacing is sample-exact. The request carries a wall-clock strike time. The addon subtracts the worker hand-off and one SDL device buffer, read from `SDL_GetAudioDeviceFormat`, and drops ticks already past. The user's offset covers the remaining output delay.
 
+Accuracy has a perfect band only after a perfect power hit (the native power result enables it). Otherwise the band is 100–100 percent, the score is the bar's position at the press, and reaching the end times out at 35 percent. That open sweep counts in to 93 percent, which leaves about 40 ms of a normal sweep before the timeout, or to seven points before a lower limit.
+
+Each sweep also writes one `battleTiming` row to `WendyQuestAccess-field.log`: the band, speed settings, first samples, the decision and the accepted press (bar position, whether it was in the band, and milliseconds from the strike). The November 29 rows showed the owner's power presses 27–63 ms before the strike, which led to the open accuracy target and showed the calibration's steady beat differs from the battle rhythm.
+
 The source-matched sweep fixture presses on the strike, and 15 ms early or late, across the normal power band, wide, middle and narrow five-percent accuracy bands. Every press scores inside the band and matches native presses on the same frames. Frozen, Frosty, Spicy and Soggy keep their native behaviour. The native fixture checks the tick and strike frames and dropped past ticks. Physical timing on the player's own output needs gameplay confirmation.
 
 ## Battle action log

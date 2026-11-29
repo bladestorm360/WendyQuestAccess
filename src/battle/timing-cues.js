@@ -13,6 +13,11 @@ const WOBBLE_MEASURE_MS = 250; // a wobbling sweep averages over its swing
 const DISPATCH_MS = 60;       // worker hand-off and rendering before the first tick
 const MAX_INTERVAL_MS = 300;
 const MIN_INTERVAL_MS = 120;
+// Without a perfect band (accuracy after a non-perfect power hit), the score
+// is the bar's position, and reaching the limit times out at 35 percent.
+// Aim late but keep about 40 ms of a normal sweep before the timeout.
+const OPEN_TARGET = 0.93;
+const OPEN_MARGIN = 0.07;
 
 function inPerfectWindow(progress, start, end, limit, ice = false) {
     return start < end && (ice ? progress > start : progress >= start) && progress <= end && progress < limit && progress < 1;
@@ -54,8 +59,23 @@ function planCountIn(centreMs, offsetMs) {
     return interval >= MIN_INTERVAL_MS ? { strikeIn, ticks: COUNT_TICKS, interval } : { strikeIn, ticks: 0, interval: 0 };
 }
 
-function createBattleCues(root, host, audio, preferences) {
+function createBattleCues(root, host, audio, preferences, diagnose) {
     let owner = null;
+    const round = value => Math.round(value * 10000) / 10000;
+
+    // Diagnostics: one record per sweep, written when it ends, with the
+    // decision and the accepted press (where the bar was, and its distance
+    // from the strike in milliseconds; positive is after the strike).
+    function decide(current, decision) {
+        if (current?.trace && !current.trace.decision) current.trace.decision = decision;
+    }
+    function report(scene, current, decision) {
+        const trace = current?.trace;
+        if (!trace || trace.written || !diagnose) return;
+        trace.written = true;
+        if (!trace.decision) trace.decision = decision;
+        try { diagnose(scene, { ...trace, written: undefined }); } catch { /* Diagnostics never affect timing. */ }
+    }
 
     function enabled() {
         const config = preferences();
@@ -73,6 +93,7 @@ function createBattleCues(root, host, audio, preferences) {
 
     function retire(scene) {
         if (!owner || (scene && owner.scene !== scene)) return;
+        if (owner.trace) report(owner.scene, owner, 'none');
         audio.retire(owner.scene, SOURCE);
         owner.scene._wqaBattleCueActive = false;
         if (owner.action) owner.action._wqaBattleCueActive = false;
@@ -108,27 +129,41 @@ function createBattleCues(root, host, audio, preferences) {
             if (progress > end || progress >= limit || progress >= 1) current.open = false;
             return;
         }
-        const centre = bandCentre(start, end, limit);
+        // An open accuracy sweep has no band: count in to a late target instead.
+        const open = phase === 1 && !ice && bandCentre(start, end, limit) === null;
+        const target = open ? Math.min(OPEN_TARGET, Math.min(limit, 1) - OPEN_MARGIN) : null;
+        const centre = open ? (target > 0 ? target : null) : bandCentre(start, end, limit);
         if (centre === null) return;
         const fit = current.first ??= { time, n: 0, t: 0, p: 0, tt: 0, tp: 0 };
         const t = time - fit.time;
         fit.n++; fit.t += t; fit.p += progress; fit.tt += t * t; fit.tp += t * progress;
         const spread = fit.n * fit.tt - fit.t * fit.t;
         const rate = spread > 0 ? (fit.n * fit.tp - fit.t * fit.p) / spread : 0;
-        const immediate = () => { if (inPerfectWindow(progress, start, end, limit, ice)) emit(current, scene, action, phase, ice, null); };
-        if (!(rate > 0)) return immediate();
+        const immediate = why => {
+            if (!inPerfectWindow(progress, start, end, limit, ice)) return;
+            emit(current, scene, action, phase, ice, null);
+            current.strikeAt = host.now();
+            decide(current, { kind: 'immediate', why, t: Math.round(t), progress: round(progress), rate: round(rate * 1000) });
+        };
+        if (!(rate > 0)) return immediate('no rate');
         // The fitted position, not the raw sample, carries the wobble's average.
         const fitted = (fit.p - rate * fit.t) / fit.n + rate * t;
-        if (fitted > centre) return immediate();
+        if (fitted > centre) return immediate('past centre');
         // A steady meter stops measuring early when waiting would only shorten
         // the beat. A wobbling one needs its whole swing for a usable average.
         if (action._params?.wobbleAmount ? t < WOBBLE_MEASURE_MS :
             t < MEASURE_MS && (centre - fitted) / rate > DISPATCH_MS + COUNT_TICKS * MAX_INTERVAL_MS) return;
         const offset = enabled()?.battleTimingOffset || 0;
         const frameMs = previous ? time - previous.time : 0;
-        const plan = planCountIn(pressCentre(fitted, rate, start, end, limit, ice, frameMs), offset);
-        if (!plan) return immediate();
+        // A press is read on the next update: aim half an update before the target.
+        const due = open ? (target - fitted) / rate - frameMs / 2 : pressCentre(fitted, rate, start, end, limit, ice, frameMs);
+        const plan = planCountIn(due, offset);
+        if (!plan) return immediate('no plan');
         emit(current, scene, action, phase, ice, plan);
+        current.strikeAt = time + plan.strikeIn;
+        decide(current, { kind: plan.ticks ? 'count-in' : 'strike only', target: open ? target : undefined, t: Math.round(t), fitted: round(fitted),
+            rate: round(rate * 1000), frameMs: Math.round(frameMs * 10) / 10, offset, strikeIn: Math.round(plan.strikeIn),
+            interval: Math.round(plan.interval) });
     }
 
     function endSweep(scene, action) {
@@ -161,6 +196,14 @@ function createBattleCues(root, host, audio, preferences) {
             const current = owner;
             if (current?.scene !== scene || current.action !== action || (phase !== 0 && phase !== 1) || phase < current.phase) return;
             const ice = frozen === true;
+            if (!current.trace || current.phase !== phase || current.ice !== ice) {
+                if (current.trace) report(scene, current, current.emitted ? undefined : 'none');
+                const params = action._params || {};
+                current.strikeAt = undefined;
+                current.trace = { phase, ice, timeScale: params.timeScale, wobble: params.wobbleAmount,
+                    frosty: !!params.Frosty, band: [round(ice ? iceStart : start), round(ice ? iceEnd : end), round(limit)], samples: [] };
+            }
+            if (current.trace.samples.length < 10) current.trace.samples.push([Math.round(host.now()), round(progress), blocked ? 1 : 0]);
             if (current.phase !== phase || current.ice !== ice) {
                 endSweep(scene, action);
                 current.phase = phase;
@@ -176,6 +219,11 @@ function createBattleCues(root, host, audio, preferences) {
             // Accepted input and the Frozen pause block the sweep. Retire the
             // count-in and measure the speed again once it moves.
             if (blocked) {
+                if (current.trace && !current.trace.press && current.trace.samples.length) {
+                    current.trace.press = { progress: round(progress), band: inPerfectWindow(progress, start, end, limit, ice),
+                        fromStrike: current.strikeAt === undefined ? undefined : Math.round(host.now() - current.strikeAt) };
+                    report(scene, current, 'none');
+                }
                 current.first = current.last = undefined;
                 return endSweep(scene, action);
             }
