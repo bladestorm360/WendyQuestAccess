@@ -108,7 +108,7 @@ Autowalk is off initially. Manual movement stops it. Bookmarks and route readout
 - **Escape:** return to the parent menu, or close from the main menu.
 - **F8:** close settings directly.
 
-Speech, navigation, battle assistance, sound previews and individual audio levels are adjustable in F8. Some settings appear only where relevant. HRTF spatial audio and stereo playback are supported. Speech and mod sounds have independent switches.
+Speech, navigation, battle assistance, sound previews and individual audio levels are adjustable in F8. Some settings appear only where relevant. HRTF spatial audio and stereo playback are supported. Speech and mod sounds have independent switches. Audio levels match the author's FFPR Core mod: 50 percent plays a cue at its full level, and 100 percent doubles it.
 
 Enable optional **Cutscene descriptions** under Audio. Under **Speech, Visual description voice**, choose recorded speech or NVDA. Recorded speed and volume are adjustable; NVDA uses its own voice settings. Following automatic speech queues behind descriptions. Recorded descriptions continue across visual fades and pause during loading.
 

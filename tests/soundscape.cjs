@@ -76,7 +76,7 @@ function verifySoundscape(root, load) {
     let cue = sample(f.scene);
     assert.equal(cue.cue, CUE.entityTreasure);
     assert.deepEqual(cue.bearing, [1, 0, 2]);
-    assert(cue.gain < 0.45 && cue.gain > 0);
+    assert(cue.gain < 0.9 && cue.gain > 0);
     f.actors[3]._pageIndex = 1;
     assert.equal(cue.ready(), false);
     assert.equal(sample(f.scene), null, 'a collected chest retires the cue');
