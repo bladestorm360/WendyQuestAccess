@@ -11,6 +11,7 @@ const { SOUNDSCAPE, normalizeSoundscape } = require('./soundscape-preferences');
 const { createBookmarkMenu } = require('./bookmark-menu');
 const { createSecretIslandMenu, secretIslandAvailable } = require('./secret-island');
 const { HIT_NOTE_PITCH } = require('../battle/timing-cues');
+const CALIBRATION = require('../battle/timing-calibration');
 
 const LABELS = Object.freeze({ settings: 'Open mod settings', repeat: 'Repeat dialogue',
     puzzleGuide: 'Start or review puzzle guidance', puzzleStop: 'Stop puzzle guidance',
@@ -24,7 +25,7 @@ const AUDIO_PREVIEWS = [
     ['ahead', [0, 0, 1]], ['left', [-1, 0, 0]], ['right', [1, 0, 0]],
     ['behind', [0, 0, -1]], ['above', [0, 1, 0]]
 ];
-const audioGroup = group => group === 'audio' || group === 'audioPreviews' ||
+const audioGroup = group => group === 'audio' || group === 'audioPreviews' || group === 'battleCalibration' ||
     group === 'soundscape' || group === 'soundscapeCategory' || group === 'secretIsland';
 
 function normalizeAudio(value) {
@@ -171,7 +172,8 @@ function createSettingsMenu(root, host) {
         if (session === owner) owner.status.textContent = message;
     }
 
-    function change(owner, next, selection, key = 'keyboard', failure) {
+    // savedMessage, when given, is spoken in place of the saving and saved notices.
+    function change(owner, next, selection, key = 'keyboard', failure, savedMessage) {
         if (loading || saving) return false;
         const isController = key === 'controller';
         const isNavigation = key === 'navigation';
@@ -214,10 +216,10 @@ function createSettingsMenu(root, host) {
         const subject = origin === 'secretIsland' ? 'Secret Island settings' : { controller: 'Controller settings', navigation: 'Navigation settings',
             audio: 'Audio settings', speech: 'Speech settings', battle: 'Battle settings', keyboard: 'Keyboard bindings' }[key];
         saving = true;
-        refresh(`Saving ${subject.toLowerCase()}`);
+        refresh(savedMessage || `Saving ${subject.toLowerCase()}`);
         storage.save(next, key).then(() => {
             saving = false;
-            if (owner && owner.group === origin) status(owner, `${subject} saved`);
+            if (owner && owner.group === origin) status(owner, savedMessage || `${subject} saved`);
         }, () => {
             saving = false;
             apply(previous);
@@ -243,6 +245,7 @@ function createSettingsMenu(root, host) {
         else if (owner.group === 'secretIsland') secretIsland.show(owner,selection);
         else if (owner.group === 'audio') showAudio(owner, selection);
         else if (owner.group === 'audioPreviews') showAudioPreviews(owner);
+        else if (owner.group === 'battleCalibration') showBattleCalibration(owner);
         else if (owner.group === 'soundscape') showSoundscape(owner, selection);
         else if (owner.group === 'soundscapeCategory') showSoundscape(owner, selection, owner.category);
         else if (owner.group === 'help') showHelp(owner, selection);
@@ -301,7 +304,7 @@ function createSettingsMenu(root, host) {
             Battle: [
                 'Confirm to start the timing meter. Confirm again for power, then for accuracy.',
                 'Turn on Automatic perfect timing under Battle to press in each perfect band automatically, including Frozen ice breaking. Choose the action and start its meter yourself. It defaults off.',
-                'Turn on Battle timing assist under Audio for a count-in on each timing meter: two ticks, then a strike on the middle of the perfect window. Press Confirm on the strike, in rhythm. If you land early or late, move the strike with Battle strike earlier or later. Frozen gives a count-in for breaking the ice first, then one for the normal window after the pause.',
+                'Turn on Battle timing assist under Audio for a count-in on each timing meter: two ticks, then a strike on the middle of the perfect window. Press Confirm on the strike, in rhythm. Calibrate battle timing plays a steady beat: press Confirm on every beat and the mod sets the strike offset for you. You can also move the strike with Battle strike earlier or later. Frozen gives a count-in for breaking the ice first, then one for the normal window after the pause.',
                 'Use Read details ' + gestureName(keys.details) + ' to describe selected enemies and read their displayed HP and conditions.',
                 'At battle commands, Read details describes the active fighter. In Special, move through the rows to hear locked levels. Read details repeats a level or reads the selected ability’s help. Hold Shift with that key to describe the fighter or companion.',
                 'Read Wendy’s status ' + gestureName(keys.wendyStatus) + '.'
@@ -449,6 +452,7 @@ function createSettingsMenu(root, host) {
                 update('battleEarlier', { ...audio, battleTimingOffset: Math.max(-BATTLE_OFFSET.max, audio.battleTimingOffset - BATTLE_OFFSET.step) })),
             battleLater: button(owner, `Battle strike later, offset ${audio.battleTimingOffset} milliseconds`, () =>
                 update('battleLater', { ...audio, battleTimingOffset: Math.min(BATTLE_OFFSET.max, audio.battleTimingOffset + BATTLE_OFFSET.step) })),
+            battleCalibrate: button(owner, 'Calibrate battle timing', () => showBattleCalibration(owner)),
             narration: button(owner, `Cutscene descriptions, ${audio.narration.enabled ? 'on' : 'off'}`, () =>
                 update('narration', { ...audio, narration: { ...audio.narration, enabled: !audio.narration.enabled } }))
         };
@@ -468,6 +472,70 @@ function createSettingsMenu(root, host) {
         items.audioPreviews = button(owner, 'Sound previews', () => showAudioPreviews(owner));
         button(owner, 'Back', () => showRoot(owner, 'audio'));
         (items[selection] || items.enabled).focus();
+    }
+
+    // Calibration metronome: presses are timed on key-down, or on the click a
+    // controller Confirm sends to the focused Start button.
+    let calibrating = null;
+
+    function showBattleCalibration(owner) {
+        owner.group = 'battleCalibration';
+        owner.selected = null;
+        owner.capture = null;
+        owner.heading.textContent = 'Calibrate battle timing';
+        owner.status.textContent = loading ? 'Loading settings' : '';
+        owner.contents.textContent = '';
+        button(owner, 'Start calibration', () => calibrationPress(owner));
+        button(owner, 'Back', () => leaveBattleCalibration(owner));
+        owner.contents.firstElementChild.focus();
+    }
+
+    function calibrationPress(owner) {
+        if (calibrating?.owner === owner) {
+            if (calibrating.presses.length < 64) calibrating.presses.push(Date.now());
+            return;
+        }
+        if (loading || saving) return;
+        if (!audio.enabled) return status(owner, 'Mod sounds are off.');
+        if (audio.battleTimingVolume === 0) return status(owner, 'Battle timing volume is zero.');
+        const last = Date.now() + CALIBRATION.START_MS + (CALIBRATION.BEATS - 1) * CALIBRATION.INTERVAL_MS;
+        const run = calibrating = { owner, presses: [], beats: CALIBRATION.beatTimes(last) };
+        status(owner, `Press Confirm on every beat, in rhythm. ${CALIBRATION.BEATS} beats; the first ${CALIBRATION.LEAD_IN} are a lead-in.`);
+        const failed = text => {
+            if (calibrating !== run || !/unavailable/.test(text)) return;
+            stopBattleCalibration(owner);
+            status(owner, text);
+        };
+        if (!host.previewAudio(owner, audio.hrtf, [0, 0, 1], failed, 'battlePower', audio.battleTimingVolume / 100, HIT_NOTE_PITCH,
+            { strikeAt: last, ticks: CALIBRATION.BEATS - 1, interval: CALIBRATION.INTERVAL_MS, uniform: true })) {
+            calibrating = null;
+            return status(owner, 'Could not start the calibration beat.');
+        }
+        run.timer = root.setTimeout(() => finishBattleCalibration(run), last - Date.now() + CALIBRATION.INTERVAL_MS);
+    }
+
+    function finishBattleCalibration(run) {
+        if (calibrating !== run) return;
+        calibrating = null;
+        const { owner } = run;
+        if (session !== owner || owner.group !== 'battleCalibration') return;
+        const result = CALIBRATION.analyse(run.beats, run.presses);
+        const message = CALIBRATION.describe(result);
+        if (!result.ok) return status(owner, message);
+        change(owner, { ...audio, battleTimingOffset: result.offset }, null, 'audio', undefined, message);
+    }
+
+    function stopBattleCalibration(owner) {
+        if (calibrating?.owner === owner) {
+            root.clearTimeout(calibrating.timer);
+            calibrating = null;
+        }
+        host.audioStop(owner.scene);
+    }
+
+    function leaveBattleCalibration(owner) {
+        stopBattleCalibration(owner);
+        showAudio(owner, 'battleCalibrate');
     }
 
     function leaveAudioPreviews(owner) {
@@ -716,6 +784,7 @@ function createSettingsMenu(root, host) {
         else if (owner.group === 'bookmarks') bookmarks.back(owner);
         else if (owner.unbinding) showController(owner);
         else if (owner.group === 'audioPreviews') leaveAudioPreviews(owner);
+        else if (owner.group === 'battleCalibration') leaveBattleCalibration(owner);
         else if (owner.group === 'soundscapeCategory') showSoundscape(owner, owner.category);
         else if (owner.group === 'soundscape') {
             host.audioStop(owner.scene);
@@ -879,6 +948,12 @@ function createSettingsMenu(root, host) {
                 }
             } else {
                 if (physical && held.size < 64 && !event.repeat) held.add(physical);
+                if (calibrating?.owner === owner && owner.group === 'battleCalibration' && unmodified &&
+                    (event.key === 'Enter' || event.key === ' ' || event.key === 'z' || event.key === 'Z')) {
+                    event.preventDefault();
+                    if (!event.repeat) calibrationPress(owner);
+                    return;
+                }
                 const action = unmodified && !event.isComposing && MENU_KEYS[event.key];
                 if (action) {
                     event.preventDefault();

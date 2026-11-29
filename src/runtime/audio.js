@@ -100,8 +100,8 @@ function createAudio(host) {
                 worker.unref();
             }
             inFlight = request;
-            const { epoch, lane, hrtf, cue, right, up, forward, gain, pitch, strikeAt, ticks, interval } = request;
-            worker.postMessage({ epoch, lane, hrtf, cue, right, up, forward, gain, pitch, strikeAt, ticks, interval });
+            const { epoch, lane, hrtf, cue, right, up, forward, gain, pitch, strikeAt, ticks, interval, uniform } = request;
+            worker.postMessage({ epoch, lane, hrtf, cue, right, up, forward, gain, pitch, strikeAt, ticks, interval, uniform });
         } catch { failedWorker(); }
     }
 
@@ -112,6 +112,8 @@ function createAudio(host) {
     }
 
     // timing: optional battle count-in { strikeIn, ticks, interval } in ms.
+    // strikeAt (wall-clock ms) may replace strikeIn; uniform gives every beat
+    // the strike sound, for the calibration metronome.
     function play(scene, hrtf, cue, gain, bearing, ready, complete, source = 'preview', pitch = 1, wallUntil = 0, voice, timing) {
         if (!ready()) return false;
         const stop = active[IMPACT];
@@ -145,12 +147,13 @@ function createAudio(host) {
         gain = Math.min(MAX_GAIN, gain * PERCENT_SCALE);
         // The count-in carries an absolute wall-clock strike time, so the
         // addon can subtract the worker hand-off before rendering.
-        const countIn = lane === 0 && timing && timing.strikeIn > 0;
-        const strikeAt = countIn ? Date.now() + timing.strikeIn : 0;
+        const countIn = lane === 0 && timing && (timing.strikeAt > 0 || timing.strikeIn > 0);
+        const strikeAt = countIn ? timing.strikeAt || Date.now() + timing.strikeIn : 0;
         const ticks = countIn ? timing.ticks : 0;
         const interval = countIn ? timing.interval : 0;
+        const uniform = countIn && timing.uniform ? 1 : 0;
         active[lane] = pending[lane] = {
-            epoch: ++nextEpoch, lane, scene, source, hrtf, cue, right, up, forward, gain, pitch, strikeAt, ticks, interval, ready, complete
+            epoch: ++nextEpoch, lane, scene, source, hrtf, cue, right, up, forward, gain, pitch, strikeAt, ticks, interval, uniform, ready, complete
         };
         if (wallUntil) Atomics.store(generation, WALL_DEADLINE, wallUntil);
         Atomics.store(generation, lane, nextEpoch);
