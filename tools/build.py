@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -85,8 +86,11 @@ def bundle():
         './battle/targets': 'battle/targets.js',
         './battle/timing': 'battle/timing.js',
         './battle/timing-cues': 'battle/timing-cues.js',
+        './timing-count-in': 'battle/timing-count-in.js',
         './battle/automatic-timing': 'battle/automatic-timing.js',
         '../battle/timing-cues': 'battle/timing-cues.js',
+        '../battle/timing-count-in': 'battle/timing-count-in.js',
+        '../battle/timing-calibration': 'battle/timing-calibration.js',
         './battle/action-log': 'battle/action-log.js',
         './battle/speech': 'battle/speech.js',
         './battle/skill-effects': 'battle/skill-effects.js',
@@ -184,6 +188,11 @@ def bundle():
         body = (ROOT / 'src' / relative).read_text(encoding='utf8')
         if name.endswith('.json'):
             body = 'module.exports = ' + json.dumps(json.loads(body)) + ';'
+        else:
+            dependencies = set(re.findall(r"""(?<![\w.])require\(\s*['"]([^'"]+)['"]\s*\)""", body))
+            missing = dependencies - sources.keys()
+            if missing:
+                raise ValueError(f'{relative} requires unregistered bundle modules: {", ".join(sorted(missing))}')
         wrappers.append(f'{json.dumps(name)}: function(module, exports, require) {{\n{body}\n}}')
     definitions = ',\n'.join(wrappers)
     target.write_text(f'''/*:
