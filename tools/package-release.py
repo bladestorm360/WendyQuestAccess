@@ -27,6 +27,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--version',required=True);parser.add_argument('--stage',required=True,type=Path)
     parser.add_argument('--output',required=True,type=Path);parser.add_argument('--development',action='store_true')
+    parser.add_argument('--game-root', type=Path, default=install.GAME,
+                        help='Pinned Steam installation or a verified outside-Git installed mirror')
     args=parser.parse_args()
     if not re.fullmatch(r'\d+\.\d+\.\d+',args.version):raise ValueError('Use a stable three-part numeric version')
     if not os.environ.get('CODEX_BUILD_JOB_NAME'):raise ValueError('Use tools/run-build.py for the complete packaging/compiler tree')
@@ -50,10 +52,11 @@ def main():
     shutil.copyfile(notices,package/'payload/wendyquest-access/ThirdPartyNotices.txt')
     files=inventory(package/'payload')
     if not install.REQUIRED_PAYLOAD<=files.keys() or any(not(k=='js/plugins/WendyQuestAccess.js' or k.startswith('wendyquest-access/')) for k in files):raise ValueError('Incomplete or unexpected payload')
-    old,originals,_=install.read_recovery(install.GAME)
-    registration.verify_dependencies(lambda relative,limit:install.read(install.GAME/relative,limit))
+    game=install.check_path(args.game_root.resolve(strict=True))
+    install.verify_game(game)
+    _,originals,_=install.read_recovery(game)
     recipes={p.as_posix():assets['native_recipe'](originals[p],fn,p==registration.REGISTRY_REL) for p,fn in registration.TRANSFORMS.items()}
-    geometry=install.verify_geometry(install.GAME,install.GAME/install.PACKAGE/install.GEOMETRY)
+    geometry=install.verify_geometry(game,game/install.PACKAGE/install.GEOMETRY)
     plan={'build':install.BUILD,'stock':{p.as_posix():sha(data) for p,data in originals.items()},
           'patched':{key:value['result'] for key,value in recipes.items()},'payload':files,'geometry':geometry}
     install.validate_plan(json.dumps(plan).encode())
@@ -62,10 +65,10 @@ def main():
     shutil.copyfile(ROOT/'installer/engine.cjs',package/'engine.cjs')
     shutil.copyfile(ROOT/'.build/installer/WendyQuestInstallRuntime.exe',package/'WendyQuestInstallRuntime.exe')
     inputs={p.as_posix():v for p,v in {**registration.DEPENDENCIES,**install.PINNED}.items()}
-    manifest=json.loads((install.GAME/install.PACKAGE/install.GEOMETRY/'manifest.json').read_text())
+    manifest=json.loads((game/install.PACKAGE/install.GEOMETRY/'manifest.json').read_text())
     for key,item in manifest['maps'].items():inputs[f'package.nw/data/Map{int(key):03}.json']=item['input']
     for key,file in [('tilesets','Tilesets.json'),('commonEvents','CommonEvents.json'),('mapInfos','MapInfos.json')]:inputs['package.nw/data/'+file]=manifest[key]
-    runtime={name:file_sha(install.GAME/name) for name in ['node.dll','nw.dll','nw_elf.dll','ffmpeg.dll','v8_context_snapshot.bin']}
+    runtime={name:file_sha(game/name) for name in ['node.dll','nw.dll','nw_elf.dll','ffmpeg.dll','v8_context_snapshot.bin']}
     release={'schema':2,'minimumSetup':'1.0.0','version':args.version,'source':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
              'displayName':'Wendy Quest Screen Reader V'+args.version.split('-')[0].removesuffix('.0'),
              'development':bool(dirty),'build':install.BUILD,'plan':plan,'inputs':inputs,'runtime':runtime,

@@ -24,6 +24,8 @@ installer/engine.cjs validates original inputs and existing ownership before gen
 
 ## Verification and extension
 
+Candidate packaging can use a verified installed mirror with the same Steam build and complete recovery and geometry. Pass its absolute path to the release builder's `--game-root` option and to both installer fixtures with `--source-game`. The online shell continues to check the repository's latest stable release and skip a healthy current install. The manual ZIP wraps the exact matching candidate payload and remains usable offline.
+
 tests/online-installer.cs tests real parsing, archive validation and current-file integrity with synthetic authored bytes. tests/online-installer-harness.cs injects only a fixture release source, compiling into a separate test executable; production has no arbitrary URL/package bypass. The real shell/leases/extraction/helper/engine are exercised on an external local mirror by tests/public-installer.test.py. The final standalone executable supplies offline verify/remove/accessibility and damaged-control rejection checks. Actual public endpoint installation is a separate final release check.
 
 To extend the updater, retain the no-fetch fast path, exact repository/asset trust boundary, offline controls and same-transaction receipt. Update minimumSetup only when a verified contract requires a newer shell. Never add original game bodies or locally generated map geometry to an archive. Record matching-source checks and gameplay limits in the ordered release checkpoint; physical game responsiveness is not inferred from fixture timing.

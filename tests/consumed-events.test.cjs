@@ -3,6 +3,18 @@ const assert=require('node:assert/strict'),{performance}=require('node:perf_hook
 const {c,read,load}=require('./world.test.cjs');
 const {consumedFloorPage}=require('../src/world/consumed-events');
 const {captureWorld}=require('../src/world/snapshot');
+// Run the production capture path with the retail runtime's missing API.
+const modernAt = Object.getOwnPropertyDescriptor(Array.prototype, 'at');
+try {
+ delete Array.prototype.at;
+ for (const [id, x, y] of [[16, 13, 17], [113, 0, 0]]) {
+  load(id).player.setPosition(x, y);
+  assert(captureWorld(c, false), `retail browsing capture for map ${id}`);
+  assert(captureWorld(c), `retail routing capture for map ${id}`);
+ }
+} finally {
+ if (modernAt) Object.defineProperty(Array.prototype, 'at', modernAt);
+}
 const switches=new Map(),variables=new Map(),self=new Map(),actors=new Map();
 c.$gameSwitches={value:id=>switches.get(id)??false};c.$gameVariables={value:id=>variables.get(id)??0};
 c.$gameSelfSwitches={value:key=>self.get(key.join(','))??false};

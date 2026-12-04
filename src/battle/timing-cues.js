@@ -1,6 +1,7 @@
 'use strict';
 
 const { battlePresented, visibleSprite } = require('./presentation');
+const { countIn } = require('./timing-count-in');
 
 const MAX_REQUEST_MS = 48;
 const SOURCE = 'battleTiming';
@@ -42,6 +43,27 @@ function createBattleCues(root, host, audio, preferences) {
         audio.retire(scene, SOURCE);
     }
 
+    function emit(current, scene, action, phase, ice, config, plan) {
+        current.emitted = current.open = true;
+        const cue = phase === 0 ? audio.cues.battlePower : audio.cues.battleAccuracy;
+        const expires = host.now() + (plan ? plan.strikeIn - plan.ticks * plan.interval : MAX_REQUEST_MS);
+        const admitted = () => owner === current && current.phase === phase && current.ice === ice && current.open &&
+            host.now() < expires && ready(scene, action);
+        if (!plan) {
+            audio.play(scene, config.hrtf, cue, config.battleTimingVolume / 100,
+                [0, 0, 1], admitted, undefined, SOURCE, HIT_NOTE_PITCH);
+            return;
+        }
+        current.countInAttempted = true;
+        const failed = status => {
+            if (status > 0 || owner !== current || current.phase !== phase || current.ice !== ice || !current.open) return;
+            endSweep(scene, action);
+            current.emitted = false;
+        };
+        if (!audio.play(scene, config.hrtf, cue, config.battleTimingVolume / 100,
+            [0, 0, 1], admitted, failed, SOURCE, HIT_NOTE_PITCH, 0, undefined, plan)) failed(0);
+    }
+
     return {
         prepare(scene) {
             const config = enabled();
@@ -71,12 +93,22 @@ function createBattleCues(root, host, audio, preferences) {
                 current.ice = ice;
                 current.emitted = false;
                 current.accuracyProgress = undefined;
+                current.countInFit = undefined;
+                current.countInAttempted = false;
             }
             // Frozen ends the sweep at the ice edge unless that earlier band
             // receives a press. Its start is exclusive in the native branch.
             // After a real break, the native pause closes audio before the
             // later perfect band gets its own one-note ownership.
             if (ice) { start = iceStart;end = iceEnd; }
+            if (blocked && current.countInAttempted) return endSweep(scene, action);
+            if (current.countInAttempted && current.emitted) return;
+            const config = enabled();
+            if (!blocked && !current.emitted && config?.battleCountIn && !host.graphics._wqaAutomaticTimingEnabled) {
+                const plan = countIn(current, host.now(), progress, start, end, limit, ice,
+                    action._params?.wobbleAmount, config.battleTimingOffset || 0);
+                if (plan && ready(scene, action)) return emit(current, scene, action, phase, ice, config, plan);
+            }
             // The cue is observed after native input. Lead a steady accuracy
             // sweep by one measured increment so the next input check can use
             // the opening of the band's native window.
@@ -93,15 +125,8 @@ function createBattleCues(root, host, audio, preferences) {
             }
             // Wobble may re-enter. Each ice or perfect band gets one note.
             if (current.emitted) return;
-            const config = enabled();
             if (!config || !ready(scene, action)) return retire(scene);
-            current.emitted = current.open = true;
-            const cue = phase === 0 ? audio.cues.battlePower : audio.cues.battleAccuracy;
-            const expires = host.now() + MAX_REQUEST_MS;
-            audio.play(scene, config.hrtf, cue, config.battleTimingVolume / 100,
-                [0, 0, 1],
-                () => owner === current && current.phase === phase && current.ice === ice && current.open &&
-                    host.now() < expires && ready(scene, action), undefined, SOURCE, HIT_NOTE_PITCH);
+            emit(current, scene, action, phase, ice, config);
         },
         endSweep,
         retire

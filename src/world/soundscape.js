@@ -167,7 +167,9 @@ function createSoundscape(root, fieldReady, audio, preferences, navigationPrefer
         current.samples[voice] = sample;
         const { dx, dy } = sample;
         const bearing = sample.distance === 0 ? [0, 0, 1] : [dx, 0, -dy];
-        const gain = (soundscape.volume / 100) * (sample.volume / 100) / (1 + 0.22 * sample.distance);
+        // The audio service applies the master scale. FFPR Core also treats
+        // the category's 50 percent as unity.
+        const gain = (soundscape.volume / 100) * (sample.volume / 50) / (1 + 0.22 * sample.distance);
         if (!audio.play(scene, hrtf, audio.cues[CUE_NAMES[sample.kind]], gain, bearing,
             () => stillEligible(current, sample), null, 'soundscape', 1, 0, voice)) return retireSample(current, sample);
         for (const id of sample.ids) current.heard.set(id, time);

@@ -82,7 +82,8 @@ struct Owner {
         if (owner->reference) owner->api.napi_delete_reference(owner->env, owner->reference);
     }
 
-    int play(LONG epoch, bool use_hrtf, int cue, Bearing p, double gain, double pitch, int lane) {
+    int play(LONG epoch, bool use_hrtf, int cue, Bearing p, double gain, double pitch, int lane, bool navigation,
+             double strike_at, int ticks, double interval, bool metronome) {
         const auto ready = [&] { return admitted(generation, epoch, lane); };
         if (!ready()) return 0;
         if (device_failed || dependencies.empty()) return -1;
@@ -108,22 +109,41 @@ struct Owner {
         Stereo samples{};
         p = normalized(p);
         const auto sound = static_cast<Cue>(cue);
+        if (strike_at > 0) {
+            // Render spatial PCM once per sound on this worker. The complete
+            // clip uses the existing generation lease, including its silence.
+            Stereo tick{}, strike{};
+            const auto tick_cue = metronome ? sound : Cue::battle_lead;
+            bool spatial = use_hrtf && hrtf_ready && hrtf->render(strike, sound, p, gain, ready) &&
+                hrtf->render(tick, tick_cue, p, gain, ready);
+            if (!spatial && (!stereo_cue(strike, sound, p, gain, ready) ||
+                !stereo_cue(tick, tick_cue, p, gain, ready))) return 0;
+            const double remaining = strike_at - unix_ms_exact();
+            if (remaining <= 0 || remaining > max_count_in_ms) return 0;
+            const int frame = static_cast<int>(std::lround(remaining * (rate / 1000))) - device->latency_frames();
+            const int spacing = static_cast<int>(std::lround(interval * (rate / 1000)));
+            if (!assemble_count_in(samples, tick, strike, frame, ticks, spacing, ready)) return 0;
+            if (!device->publish(epoch, std::move(samples), lane)) return ready() ? -1 : 0;
+            return spatial ? 2 : 1;
+        }
         const double hrtf_pitch = hrtf_rate_scale(sound, p, pitch);
-        const bool rendered = use_hrtf && hrtf_ready && hrtf->render(samples, sound, p, gain, ready, hrtf_pitch);
-        if (!rendered && !stereo_cue(samples, sound, p, gain, ready, pitch)) return 0;
-        if (!device->publish(epoch, std::move(samples), lane)) return ready() ? -1 : 0;
+        const bool rendered = use_hrtf && hrtf_ready && hrtf->render(samples, sound, p, gain, ready, hrtf_pitch, navigation);
+        if (!rendered && !stereo_cue(samples, sound, p, gain, ready, pitch, navigation)) return 0;
+        if (!device->publish(epoch, std::move(samples), lane, navigation)) return ready() ? -1 : 0;
         return rendered ? 2 : 1;
     }
 };
 
 // Bootstrap the ABI before resolving the per-environment callback data.
 template<size_t Count>
-Owner* arguments(Env env, Info info, std::array<Value, Count>& args) {
+Owner* arguments(Env env, Info info, std::array<Value, Count>& args, size_t* actual = nullptr) {
     const auto node = GetModuleHandleW(L"node.dll");
     const auto get = node ? reinterpret_cast<decltype(Api::napi_get_cb_info)>(GetProcAddress(node, "napi_get_cb_info")) : nullptr;
     size_t count = Count;
     void* data = nullptr;
-    if (!get || get(env, info, &count, args.data(), nullptr, &data) || count != Count) return nullptr;
+    if (!get || get(env, info, &count, args.data(), nullptr, &data)) return nullptr;
+    if (actual) *actual = count;
+    else if (count != Count) return nullptr;
     return static_cast<Owner*>(data);
 }
 
@@ -147,12 +167,15 @@ Value attach(Env env, Info info) {
 }
 
 Value play(Env env, Info info) {
-    std::array<Value, 9> args{};
-    const auto owner = arguments(env, info, args);
+    std::array<Value, 14> args{};
+    size_t count = 0;
+    const auto owner = arguments(env, info, args, &count);
     if (!owner) return nullptr;
-    int32_t epoch = 0, hrtf = 0, cue = 0, lane = 0;
+    if (count != 9 && count != 10 && count != 14) return number(*owner, -1);
+    int32_t epoch = 0, hrtf = 0, cue = 0, lane = 0, navigation = 0;
     Bearing p{};
-    double gain = 0, pitch = 1;
+    double gain = 0, pitch = 1, strike_at = 0, interval = 0;
+    int32_t ticks = 0, metronome = 0;
     auto& api = owner->api;
     if (api.napi_get_value_int32(env, args[0], &epoch) || api.napi_get_value_int32(env, args[1], &hrtf) ||
         api.napi_get_value_int32(env, args[2], &cue) || cue < -1 || cue >= static_cast<int>(Cue::count) ||
@@ -160,6 +183,15 @@ Value play(Env env, Info info) {
         api.napi_get_value_double(env, args[5], &p.forward) || api.napi_get_value_double(env, args[6], &gain) ||
         api.napi_get_value_double(env, args[7], &pitch) ||
         api.napi_get_value_int32(env, args[8], &lane) || lane < 0 || lane >= output_lanes ||
+        (count >= 10 && (api.napi_get_value_int32(env, args[9], &navigation) ||
+            navigation < 0 || navigation > 1)) ||
+        (count == 14 && (api.napi_get_value_double(env, args[10], &strike_at) ||
+            api.napi_get_value_int32(env, args[11], &ticks) || api.napi_get_value_double(env, args[12], &interval) ||
+            api.napi_get_value_int32(env, args[13], &metronome) ||
+            !std::isfinite(strike_at) || strike_at <= 0 || ticks < 1 || ticks > max_count_in_ticks ||
+            !std::isfinite(interval) || interval < 120 || interval > 500 || metronome < 0 || metronome > 1 ||
+            navigation || lane != ordinary ||
+            (cue != static_cast<int>(Cue::battle_power) && cue != static_cast<int>(Cue::battle_accuracy)))) ||
         (is_wall_lane(lane) && (cue != static_cast<int>(wall_lane_cue(lane)) || pitch != 1.0)) ||
         (lane == impact && cue != static_cast<int>(Cue::wall_bump)) ||
         (lane >= player_step_begin && cue != static_cast<int>(Cue::footstep)) ||
@@ -168,8 +200,9 @@ Value play(Env env, Info info) {
         !std::isfinite(pitch) ||
         pitch < (lane >= soundscape_begin && lane < player_step_begin && cue == static_cast<int>(Cue::footstep) ? 0.64 : 0.75) ||
         pitch > 1.25 ||
-        !std::isfinite(gain) || gain < 0.0 || gain > 1.0) return number(*owner, -1);
-    try { return number(*owner, owner->play(epoch, hrtf == 1, cue, p, gain, pitch, lane)); }
+        !std::isfinite(gain) || gain < 0.0 || gain > (navigation ? 4.0 : 1.0)) return number(*owner, -1);
+    try { return number(*owner, owner->play(epoch, hrtf == 1, cue, p, gain, pitch, lane, navigation == 1,
+                                          strike_at, ticks, interval, metronome == 1)); }
     catch (...) { return number(*owner, -1); }
 }
 }

@@ -56,6 +56,25 @@ struct Bearing {
     double forward;
 };
 using Stereo = std::vector<std::int16_t>;
+constexpr int max_count_in_ticks = 15;
+constexpr int max_count_in_ms = 11000;
+
+template<class Ready>
+bool assemble_count_in(Stereo& output, const Stereo& tick, const Stereo& strike, int strike_frame,
+                       int ticks, int interval_frames, Ready ready) {
+    if (ticks < 1 || ticks > max_count_in_ticks || interval_frames < 1 || interval_frames > rate ||
+        strike_frame < 0 || strike_frame > max_count_in_ms * (rate / 1000)) return false;
+    const int first = strike_frame - ticks * interval_frames;
+    if (first < 0 ||
+        tick.empty() || strike.empty() || tick.size() > size_t(interval_frames) * 2 || !ready()) return false;
+    output.assign(size_t(strike_frame) * 2 + strike.size(), 0);
+    for (int frame = first; frame < strike_frame; frame += interval_frames) {
+        if (!ready()) return false;
+        std::copy(tick.begin(), tick.end(), output.begin() + size_t(frame) * 2);
+    }
+    std::copy(strike.begin(), strike.end(), output.begin() + size_t(strike_frame) * 2);
+    return ready();
+}
 
 inline Bearing normalized(Bearing p) {
     const auto length = std::hypot(p.right, p.up, p.forward);
@@ -148,11 +167,25 @@ inline std::int16_t sample16(double value) {
 }
 
 template<class Ready>
-bool stereo_cue(Stereo& output, Cue cue, Bearing bearing, double gain, Ready ready, double rate_scale = 1.0) {
+bool stereo_cue(Stereo& output, Cue cue, Bearing bearing, double gain, Ready ready, double rate_scale = 1.0,
+                bool navigation = false) {
     const auto horizontal = std::hypot(bearing.right, bearing.forward);
     const auto pan = horizontal < 1e-6 ? 0.0 : bearing.right / horizontal;
-    const auto left = gain * std::sqrt(std::max(0.0, (1.0 - pan) * 0.5));
-    const auto right = gain * std::sqrt(std::max(0.0, (1.0 + pan) * 0.5));
+    auto left = gain * std::sqrt(std::max(0.0, (1.0 - pan) * 0.5));
+    auto right = gain * std::sqrt(std::max(0.0, (1.0 + pan) * 0.5));
+    if (navigation && std::max(left, right) > 1.0) {
+        const auto clip = navigation_clip(cue);
+        double peak = 0.69; // Bound for the generated navigation tones.
+        if (!clip.empty()) {
+            const auto [low, high] = std::minmax_element(clip.begin(), clip.end());
+            peak = std::max(-double(*low), double(*high)) / 32767.0;
+        }
+        const auto maximum = std::max(left, right) * peak;
+        if (maximum > 1.0) {
+            left /= maximum;
+            right /= maximum;
+        }
+    }
     const auto pitch = rate_scale * (bearing.forward < 0.0 ?
         (route_ping(cue) ? route_rear_pitch : rear_pitch) : 1.0);
     const int frames = sample_frames(cue, pitch);

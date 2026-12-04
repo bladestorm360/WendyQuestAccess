@@ -32,6 +32,10 @@ Wall bump follows the native failed-step producer and verifies the same directio
 
 ## Pixel Remaster Core samples
 
+Wall tones, wall bumps, footsteps, beacon and Soundscape default to 50 percent. The navigation renderer treats 50 percent as unity in stereo and applies the Core's doubled listener level in active HRTF, with the additional HRTF wall-bump gain. Soundscape category and master levels each use this scale. Stored slider values are retained. The navigation scale applies to their matching previews. Battle, narration and cave-owned cue levels retain their separate scale.
+
+The native worker bounds gain before stereo sample conversion. When navigation voices overlap above full scale, the SDL mixer reduces both channels by the same factor for that block. This preserves the stereo balance. The HRTF loopback reapplies the listener setting for each render because the same context also serves battle and cave sounds. [Renderer requests](../src/runtime/audio.js) · [Native mixer fixture](../tests/spatial-audio-fixture.cpp)
+
 The builder embeds the mono 22,050 Hz PCM from the user’s FFPR Core mod in the Windows addon. The source WAVs are copied byte for byte from its default cue bank. Their hashes are pinned before embedding. Wall directions, wall bump, footsteps, the beacon pulse, NPCs, exits, doors, chests, objects and checkpoints use the corresponding FFPR WAVs. Wendy Quest’s three-note arrival, stairs, cave timing and spatial calibration use existing Wendy Quest sounds. The soundscape keeps its start and repeat intervals and permits up to five voices so each imported clip can finish. Native transitions still cancel those voices together. [Pinned input hashes](../src/services/windows/navigation-sounds/ffpr-sha256.json) · [FFPR Core sounds](https://github.com/bladestorm360/FFPRCore-Screen-Reader/tree/bcfc1d56bfb4a8434538ad97a6e2c8cfdec8e3fd/data/sounds)
 
 ## Dependencies and payload check

@@ -16,9 +16,9 @@ function normalizeSoundscape(value) {
     const categories = {};
     for (const category of Object.keys(SOUNDSCAPE)) {
         const saved = value?.categories?.[category];
-        categories[category] = { enabled: saved?.enabled !== false, volume: volume(saved?.volume, 100) };
+        categories[category] = { enabled: saved?.enabled !== false, volume: volume(saved?.volume, 50) };
     }
-    return { enabled: value?.enabled === true, volume: volume(value?.volume, 45), categories };
+    return { enabled: value?.enabled === true, volume: volume(value?.volume, 50), categories };
 }
 
 module.exports = { SOUNDSCAPE, normalizeSoundscape };

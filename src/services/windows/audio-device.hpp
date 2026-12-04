@@ -39,20 +39,31 @@ inline bool admitted(volatile LONG* word, LONG epoch, int lane = 0) {
     return word && epoch > 0 && InterlockedCompareExchange(word + lane, 0, 0) == epoch;
 }
 
-inline uint32_t unix_ms() {
+inline void mix_pcm(std::span<std::int16_t> output, std::span<const int32_t> mix, bool navigation) {
+    int32_t peak = 32767;
+    if (navigation) for (const auto sample : mix) peak = std::max(peak, std::abs(sample));
+    for (size_t i = 0; i < mix.size(); ++i)
+        output[i] = static_cast<std::int16_t>(peak > 32767 ? int64_t(mix[i]) * 32767 / peak :
+            std::clamp(mix[i], -32768, 32767));
+}
+
+inline ULONGLONG unix_ticks() {
     FILETIME time{};
     GetSystemTimePreciseAsFileTime(&time);
     ULARGE_INTEGER ticks{};
     ticks.LowPart = time.dwLowDateTime;
     ticks.HighPart = time.dwHighDateTime;
-    return static_cast<uint32_t>((ticks.QuadPart - 116444736000000000ULL) / 10000);
+    return ticks.QuadPart - 116444736000000000ULL;
 }
+
+inline uint32_t unix_ms() { return static_cast<uint32_t>(unix_ticks() / 10000); }
+inline double unix_ms_exact() { return unix_ticks() / 10000.0; }
 
 class Device {
 #define WQA_SDL(X) X(SDL_GetVersion) X(SDL_IsMainThread) X(SDL_SetMainReady) X(SDL_SetHint) X(SDL_InitSubSystem) \
     X(SDL_QuitSubSystem) X(SDL_OpenAudioDeviceStream) X(SDL_ResumeAudioStreamDevice) X(SDL_DestroyAudioStream) \
     X(SDL_LockAudioStream) X(SDL_UnlockAudioStream) X(SDL_PutAudioStreamData) \
-    X(SDL_SetAudioStreamGetCallback)
+    X(SDL_SetAudioStreamGetCallback) X(SDL_GetAudioStreamDevice) X(SDL_GetAudioDeviceFormat)
 #define FIELD(name) decltype(&::name) name##_ = nullptr;
     WQA_SDL(FIELD)
 #undef FIELD
@@ -60,12 +71,14 @@ class Device {
     SDL_AudioStream* stream_ = nullptr;
     bool initialized_ = false;
     bool ready_ = false;
+    int latency_frames_ = 0;
     volatile LONG* word_;
     struct Voice {
         LONG epoch = 0;
         Stereo samples{};
         int next = 0;
         int level = 0;
+        bool navigation = false;
     };
     std::array<Voice, output_lanes> voices_{};
 #ifdef WQA_AUDIO_TEST
@@ -94,6 +107,7 @@ class Device {
             std::array<int32_t, 512> mix{};
             const int capacity = std::min(frames, 256);
             int mixed = 0;
+            bool navigation = false;
             for (int lane = 0; lane < output_lanes; ++lane) {
                 auto& voice = self.voices_[lane];
                 if (!admitted(self.word_, voice.epoch, lane)) continue;
@@ -110,6 +124,7 @@ class Device {
                     remaining = ms * (rate / 1000) - (requested - frames);
                     count = std::clamp(remaining, 0, capacity);
                 }
+                navigation = navigation || (count > 0 && voice.navigation);
                 for (int i = 0; i < count; ++i) {
                     if (wall) {
                         voice.level = wall_level(voice.level, remaining - i - 1);
@@ -126,8 +141,9 @@ class Device {
             }
             if (!mixed) break;
             std::array<std::int16_t, 512> output{};
-            for (int i = 0; i < mixed * 2; ++i)
-                output[i] = static_cast<std::int16_t>(std::clamp(mix[i], -32768, 32767));
+            // Preserve the stereo ratio for an overlapping mix at high
+            // navigation gains. Ordinary battle and cave PCM use the old path.
+            mix_pcm(std::span(output).first(mixed * 2), std::span(mix).first(mixed * 2), navigation);
             if (!self.SDL_PutAudioStreamData_(stream, output.data(), mixed * bytes_per_frame)) {
                 self.SDL_SetAudioStreamGetCallback_(stream, nullptr, nullptr);
                 return;
@@ -165,6 +181,7 @@ public:
     }
 
     bool active() const { return ready_; }
+    int latency_frames() const { return latency_frames_; }
 
     bool open(const std::wstring& path, LONG epoch, int lane = 0) {
         if (!admitted(word_, epoch, lane) || GetModuleHandleW(L"SDL3.dll")) return false;
@@ -182,11 +199,17 @@ public:
         const SDL_AudioSpec format{SDL_AUDIO_S16, 2, rate};
         stream_ = SDL_OpenAudioDeviceStream_(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &format, nullptr, nullptr);
         if (!stream_ || !admitted(word_, epoch, lane)) return false;
+        SDL_AudioSpec output_spec{};
+        int output_frames = 0;
+        const auto device = SDL_GetAudioStreamDevice_(stream_);
+        if (device && SDL_GetAudioDeviceFormat_(device, &output_spec, &output_frames) && output_spec.freq > 0 &&
+            output_frames > 0 && output_frames <= output_spec.freq / 4)
+            latency_frames_ = static_cast<int>(std::lround(output_frames * double(rate) / output_spec.freq));
         ready_ = SDL_ResumeAudioStreamDevice_(stream_);
         return ready_;
     }
 
-    bool publish(LONG epoch, Stereo data, int lane = 0) {
+    bool publish(LONG epoch, Stereo data, int lane = 0, bool navigation = false) {
         if (data.empty() || data.size() % 2 || !ready_ || !admitted(word_, epoch, lane) || !SDL_LockAudioStream_(stream_)) return false;
         bool current = admitted(word_, epoch, lane);
         if (current) {
@@ -195,6 +218,7 @@ public:
             voice.samples.swap(data);
             voice.epoch = epoch;
             voice.next = voice.level = 0;
+            voice.navigation = navigation;
             current = SDL_SetAudioStreamGetCallback_(stream_, supply, this);
         }
         SDL_UnlockAudioStream_(stream_);

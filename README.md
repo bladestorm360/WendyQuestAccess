@@ -110,9 +110,13 @@ Autowalk is off initially. Manual movement stops it. Bookmarks and route readout
 
 Speech, navigation, battle assistance, sound previews and individual audio levels are adjustable in F8. Some settings appear only where relevant. HRTF spatial audio and stereo playback are supported. Speech and mod sounds have independent switches.
 
+**Speech, Menu indexing** adds your position in the current pathfinder category when cycling destinations or reading the selection. Directions keep their usual wording.
+
 Enable optional **Cutscene descriptions** under Audio. Under **Speech, Visual description voice**, choose recorded speech or NVDA. Recorded speed and volume are adjustable; NVDA uses its own voice settings. Following automatic speech queues behind descriptions. Recorded descriptions continue across visual fades and pause during loading.
 
-Battle timing assistance starts on for new profiles. Automatic perfect timing, autowalk, visual descriptions, Autodetail, menu indexing and automatic navigation sounds start off. Updates retain existing settings.
+Battle timing assistance starts on for new profiles. The optional **Battle count-in** starts off. Enable it in Audio to hear two ticks before the strike note when the meter allows enough lead time. Press Confirm on the strike. Audio also offers calibration and a manual earlier/later adjustment. Automatic perfect timing, autowalk, visual descriptions, Autodetail, menu indexing and automatic navigation sounds start off. Updates retain existing settings.
+
+Wall sounds, bumps, footsteps, beacon and Soundscape default to the FFPR Core 50 percent levels. Active HRTF adds the Core's navigation boost. Battle timing, narration and puzzle guidance have their own volume controls.
 
 ### Game controller
 

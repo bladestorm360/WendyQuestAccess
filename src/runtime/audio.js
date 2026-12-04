@@ -13,6 +13,10 @@ const SOUNDSCAPE_START = 6;
 const SOUNDSCAPE_VOICES = 5;
 const PLAYER_STEP_START = SOUNDSCAPE_START + SOUNDSCAPE_VOICES;
 const WALL_DEADLINE = PLAYER_STEP_START + 2;
+const NAVIGATION_SOURCES = new Set(['wall', 'bump', 'footstep', 'beacon', 'soundscape']);
+const NAVIGATION_PREVIEWS = new Set([CUE.wallBump, CUE.wallNorth, CUE.wallEast, CUE.wallSouth, CUE.wallWest,
+    CUE.footstep, CUE.beaconPulse, CUE.beaconTurn, CUE.beaconArrival, CUE.entityPerson, CUE.entityExit,
+    CUE.entityDoor, CUE.entityStairs, CUE.entityTreasure, CUE.entityObject, CUE.entityCheckpoint]);
 
 function createAudio(host) {
     let generation = null;
@@ -99,7 +103,10 @@ function createAudio(host) {
             }
             inFlight = request;
             const { epoch, lane, hrtf, cue, right, up, forward, gain, pitch } = request;
-            worker.postMessage({ epoch, lane, hrtf, cue, right, up, forward, gain, pitch });
+            const packet = { epoch, lane, hrtf, cue, right, up, forward, gain, pitch };
+            if (request.navigation) packet.navigation = true;
+            if (request.timing) packet.timing = request.timing;
+            worker.postMessage(packet);
         } catch { failedWorker(); }
     }
 
@@ -109,7 +116,7 @@ function createAudio(host) {
         host.schedule(drain);
     }
 
-    function play(scene, hrtf, cue, gain, bearing, ready, complete, source = 'preview', pitch = 1, wallUntil = 0, voice) {
+    function play(scene, hrtf, cue, gain, bearing, ready, complete, source = 'preview', pitch = 1, wallUntil = 0, voice, plan) {
         if (!ready()) return false;
         const stop = active[IMPACT];
         if (source === 'bump' && stop?.source === 'caveStop' && stop.scene === scene && stop.ready()) return false;
@@ -137,8 +144,14 @@ function createAudio(host) {
         if (lane === 0 && source !== 'soundscape' && cue !== CUE.prepare) retire(scene, 'soundscape');
         if (!generation) generation = new Int32Array(new SharedArrayBuffer((WALL_DEADLINE + 1) * Int32Array.BYTES_PER_ELEMENT));
         const [right, up, forward] = bearing;
+        const navigation = cue !== CUE.prepare &&
+            (NAVIGATION_SOURCES.has(source) || source === 'preview' && NAVIGATION_PREVIEWS.has(cue));
+        // Both renderers use FFPR's 50-percent unity scale for navigation only.
+        if (navigation) gain = Math.min(4, gain * 2);
+        const timing = plan && { strikeAt: plan.strikeAt ?? Date.now() + plan.strikeIn,
+            ticks: plan.ticks, interval: plan.interval, metronome: plan.metronome === true };
         active[lane] = pending[lane] = {
-            epoch: ++nextEpoch, lane, scene, source, hrtf, cue, right, up, forward, gain, pitch, ready, complete
+            epoch: ++nextEpoch, lane, scene, source, hrtf, cue, right, up, forward, gain, pitch, ready, complete, navigation, timing
         };
         if (wallUntil) Atomics.store(generation, WALL_DEADLINE, wallUntil);
         Atomics.store(generation, lane, nextEpoch);
@@ -159,13 +172,13 @@ function createAudio(host) {
         prepare(scene, hrtf, ready, complete, source) {
             return play(scene, hrtf, CUE.prepare, 0, [0, 0, 1], ready, complete, source);
         },
-        preview(scene, hrtf, bearing, ready, report, cue = CUE.preview, gain = 0.65, pitch = 1) {
+        preview(scene, hrtf, bearing, ready, report, cue = CUE.preview, gain = 0.65, pitch = 1, timing) {
             return play(scene, hrtf, cue, gain, bearing, ready, status => {
                 if (status === 2) report('Preview uses HRTF.');
                 else if (status === 1) report(hrtf ?
                     'HRTF unavailable. Preview uses stereo and rear pitch.' : 'Preview uses stereo and rear pitch.');
-                else if (status < 0) report('Mod audio output unavailable.');
-            }, 'preview', pitch);
+                else if (status < 0 || timing) report('Mod audio output unavailable.');
+            }, 'preview', pitch, 0, undefined, timing);
         }
     };
 }

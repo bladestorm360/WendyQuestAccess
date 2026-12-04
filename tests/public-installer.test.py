@@ -4,17 +4,19 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'tools'));import install
 hash=lambda data:hashlib.sha256(data).hexdigest()
 def main():
- p=argparse.ArgumentParser();p.add_argument('stage',type=Path);p.add_argument('mirror',type=Path);args=p.parse_args()
+ p=argparse.ArgumentParser();p.add_argument('stage',type=Path);p.add_argument('mirror',type=Path)
+ p.add_argument('--source-game',type=Path,default=install.GAME);args=p.parse_args()
+ source=install.check_path(args.source_game.resolve(strict=True))
  stage=args.stage.resolve();base=args.mirror.resolve()
  if base.exists() or base.is_relative_to(ROOT) or base.drive.lower()!='c:':raise ValueError('Use a fresh analysis mirror outside Git')
  base.mkdir(parents=True);game=base/'steamapps/common/Wendy Q\u00fcest rehearsal';game.mkdir(parents=True)
  release=json.loads((stage/'release.json').read_text());exe=stage/'WendyQuestAccessSetup.exe';work=base/'work';work.mkdir()
- old,originals,_=install.read_recovery(install.GAME)
+ old,originals,_=install.read_recovery(source)
  def put(file,data):file.parent.mkdir(parents=True,exist_ok=True);file.write_bytes(data)
  for key in sorted(set(release['inputs'])|set(release['runtime'])|set(release['plan']['stock'])):
   target=game/key;target.parent.mkdir(parents=True,exist_ok=True)
   if key in release['plan']['stock']:target.write_bytes(originals[Path(key)])
-  else:os.link(install.GAME/key,target)
+  else:os.link(source/key,target)
  put(base/'steamapps/appmanifest_3339970.acf',f'"appid" "3339970"\n"buildid" "26578620"\n"StateFlags" "4"\n"installdir" "{game.name}"\n'.encode())
  saves=game/'package.nw/save';put(saves/'sentinel.rmmzsave',b'private save sentinel');put(saves/'config.rmmzsave',b'private preferences sentinel')
  def snapshot():return {p.relative_to(game).as_posix():hash(p.read_bytes()) for p in game.rglob('*') if p.is_file()}
@@ -34,7 +36,7 @@ def main():
  manifest=base/'steamapps/appmanifest_3339970.acf';correct=manifest.read_bytes()
  manifest.write_bytes(correct.replace(b'26578620',b'00000000'));run('install',False);assert snapshot()==before;manifest.write_bytes(correct)
  runtime=game/'nw_elf.dll';runtime.unlink();runtime.write_bytes(b'unsupported runtime')
- changed=snapshot();run('install',False);assert snapshot()==changed;runtime.unlink();os.link(install.GAME/'nw_elf.dll',runtime)
+ changed=snapshot();run('install',False);assert snapshot()==changed;runtime.unlink();os.link(source/'nw_elf.dll',runtime)
  kernel=ctypes.WinDLL('kernel32',use_last_error=True)
  kernel.CreateFileW.argtypes=[ctypes.c_wchar_p,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_void_p,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_void_p]
  kernel.CreateFileW.restype=ctypes.c_void_p;kernel.CloseHandle.argtypes=[ctypes.c_void_p]
@@ -65,9 +67,11 @@ def main():
  unknown=game/'package.nw/wendyquest-access/keep-me.txt';unknown.write_bytes(b'unknown');blocked=snapshot();run('uninstall',False);assert snapshot()==blocked;unknown.unlink()
  # A later compatible payload uses the unchanged shell; no fixture bypass is
  # present in the shipped EXE. Only original authored mod bytes are changed.
- advanced=base/'WendyQuestAccess-0.5.1-payload.zip'
+ major,minor,patch=map(int,release['version'].split('.'))
+ advanced_version=f'{major}.{minor}.{patch+1}'
+ advanced=base/f'WendyQuestAccess-{advanced_version}-payload.zip'
  with zipfile.ZipFile(stage/'payload.zip')as archive:parts={key:archive.read(key)for key in archive.namelist()}
- newer=json.loads(parts['release.json']);newer['version']='0.5.1'
+ newer=json.loads(parts['release.json']);newer['version']=advanced_version
  key='payload/js/plugins/WendyQuestAccess.js';parts[key]+=b'\n// Compatible update fixture.\n'
  newer['files'][key]=hash(parts[key]);newer['plan']['payload'][key[8:]]=hash(parts[key])
  parts['release.json']=(json.dumps(newer,sort_keys=True,indent=2)+'\n').encode()
@@ -77,16 +81,16 @@ def main():
  # does not add a fault switch to the production executable or engine.
  crash=base/'crash-runtime';crash.mkdir()
  with zipfile.ZipFile(advanced)as archive:archive.extractall(crash)
- shutil.copyfile(install.GAME/'v8_context_snapshot.bin',crash/'v8_context_snapshot.bin')
+ shutil.copyfile(source/'v8_context_snapshot.bin',crash/'v8_context_snapshot.bin')
  engine=(crash/'engine.cjs').read_text();needle='else write(file,data);'
  assert engine.count(needle)==1
  (crash/'engine.cjs').write_text(engine.replace(needle,needle+"if(item.key===installedRelease)process.exit(72);"),encoding='utf8')
  crashwork=base/'crash-work';crashwork.mkdir()
- (crashwork/'download.json').write_text(json.dumps({'schema':1,'tag':'v0.5.1','sha256':hash(advanced.read_bytes())}))
+ (crashwork/'download.json').write_text(json.dumps({'schema':1,'tag':'v'+advanced_version,'sha256':hash(advanced.read_bytes())}))
  subprocess.run([str(crash/'WendyQuestInstallRuntime.exe'),str(game),str(crash/'engine.cjs'),'install',str(game),str(crashwork)],cwd=crash,timeout=120)
  assert (game/'.wendyquest-access-transaction/journal.json').is_file()
  assert snapshot()!=first
- assert json.loads((game/'WendyQuestAccess-release.json').read_text())['version']=='0.5.1'
+ assert json.loads((game/'WendyQuestAccess-release.json').read_text())['version']==advanced_version
  run('verify');assert snapshot()==first,'Interrupted update must fully restore its previous installation'
  # The ordinary exception path must restore immediately, including the new
  # receipt, without requiring another installer run.
@@ -112,9 +116,9 @@ def main():
  (transaction/'journal.json').unlink();(transaction/'backup').rmdir();transaction.rmdir()
  # Upgrade from the actual prior local release, then remove reversibly.
  run('uninstall');assert snapshot()==before
- for key in old['patched']:put(game/key,(install.GAME/key).read_bytes())
- for key in install.owned_files(old):put(game/key,(install.GAME/key).read_bytes())
- shutil.copytree(install.GAME/install.RECOVERY,game/install.RECOVERY)
+ for key in old['patched']:put(game/key,(source/key).read_bytes())
+ for key in install.owned_files(old):put(game/key,(source/key).read_bytes())
+ shutil.copytree(source/install.RECOVERY,game/install.RECOVERY)
  run('install');run('verify');assert snapshot()==first
  run('uninstall');assert snapshot()==before
  print('Standalone installer: accessible controls; fresh install; exact verify; missing-file repair; changed/unknown preservation; real mid-update crash rollback; empty staging recovery; old-release upgrade; uninstall; Unicode/spaces; save/preferences preservation; no temporary residue.')

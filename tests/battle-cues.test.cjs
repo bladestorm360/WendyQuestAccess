@@ -30,11 +30,11 @@ const audio = {
     cues: CUE,
     isPrepared: () => prepared,
     prepare(_scene, _hrtf, ready, complete) { preparedReady = ready; preparedComplete = complete; return true; },
-    play(_scene, hrtf, cue, gain, bearing, ready, _complete, _source, pitch) {
+    play(_scene, hrtf, cue, gain, bearing, ready, _complete, _source, pitch, _deadline, _voice, plan) {
         assert(ready());
         assert.equal(hrtf, true);
         assert.equal(gain, 0.65);
-        beats.push({ cue, at: now, progress: samples.at(-1)?.progress, bearing, pitch });
+        beats.push({ cue, at: now, progress: samples.at(-1)?.progress, bearing, pitch, ...(plan && { plan }) });
         latest = ready;
         return true;
     },
@@ -85,7 +85,9 @@ function run(method, scenario, play) {
         InputPressed() {
             // Confirm is an edge: one physical response per heard cue.
             if (scenario.followCue && beats.length > cuePress &&
-                now - beats[cuePress].at >= (scenario.cueDelay || 0)) { cuePress++;actualPresses.push(now);return true; }
+                now - beats[cuePress].at >= (beats[cuePress].plan?.strikeIn || 0) + (scenario.cueDelay || 0)) {
+                cuePress++;actualPresses.push(now);return true;
+            }
             if (!press.length || now < press[0]) return false;
             press.shift();actualPresses.push(now);
             return true;
@@ -331,6 +333,26 @@ assert.equal(automaticInput(scene,current,0.93,0.9,0.95,1,false,0.4,0.55,0.2),fa
 assert.equal(automaticInput(scene,current,NaN,0.9,0.95,1,false,0.4,0.55,0),false);
 assert.equal(automaticInput(scene,current,0.4,0.9,0.95,1,true,0.4,0.55,0),false);
 console.log('Verified automatic native perfect timing, Frozen ice breaking, all meter variants, exact native scoring parity, disabled/manual behavior and lifecycle gates.');
+configuration = { enabled: true, hrtf: true, battleTiming: true, battleTimingVolume: 65, battleCountIn: true };
+automatic = false;
+prepared = true;
+for (const [method, base] of [['Power', ordinaryPower], ['Accuracy', narrow]]) {
+    for (const cueDelay of [-15, 0, 15]) {
+        const result = run('observed' + method, { ...base, followCue: true, press: [], cueDelay }, true);
+        assert.equal(result.beats.length, 1);
+        assert.equal(result.beats[0].plan?.ticks, 2, method + ' schedules two beats before the strike');
+        const [progress, accepted] = result.outcome;
+        const sample = result.samples.at(-1);
+        assert(accepted && progress >= sample.start && progress <= sample.end && progress < sample.limit && progress < 1);
+        assert.deepEqual(result.outcome, run('native' + method, { ...base, followCue: false, press: result.presses }, false).outcome);
+    }
+}
+const earlyCount = run('observedPower', { ...ordinaryPower, press: [200] }, true);
+assert(earlyCount.beats[0].plan, 'there is already a scheduled clip before the early press');
+assert.equal(latest, null, 'the accepted press and power handoff revoke the scheduled clip');
+const missingBand = run('observedAccuracy', { ...accuracy, lower: 1, upper: 1, press: [] }, true);
+assert.equal(missingBand.beats.length, 0, 'count-in only follows an actual perfect window');
+console.log('Verified enabled count-in follows the native perfect windows, preserves scoring, and revokes the clip after early input.');
 console.log('Throttled '+measuredSweeps+' complete native/automatic sweeps',nativeTotal.toFixed(2),observedTotal.toFixed(2),'ms.');
 
 }

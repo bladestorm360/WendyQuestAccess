@@ -224,6 +224,7 @@ async function main() {
     await verifyIceHandback(flags);
     await verifyVisibleChestBarriers(flags);
     await verifyClosedRuinsDoor(flags);
+    await verifyRetriedSnapshot(flags);
     await require('./ice-field.cjs')(fixture,mapData,flags);
     await require('./frozen-elder.cjs')(fixture,mapData,flags);
     await verifyRuinsHandback();
@@ -290,6 +291,84 @@ async function verifyClosedRuinsDoor(tilesets) {
     map._events[37]._pageIndex = 1;
     assert.equal(closedRuinsDoorReason(c, 1), '', 'the earlier prophecy reminder is a different page');
     console.log('Verified the closed ruins door explains the blocked beach route without opening native collision.');
+}
+
+async function verifyRetriedSnapshot(tilesets) {
+    const data = mapData(19);
+    const f = fixture(data, false, { reachableOnly: false }, { indexing: true });
+    const { c, frame } = f;
+    const map = c.$gameMap, player = c.$gamePlayer;
+    c.$dataTilesets = tilesets;
+    Object.assign(map, { _mapId: 19, _tilesetId: data.tilesetId, _events: [], _tileEvents: [], _vehicles: [] });
+    const entry = data.events[114], page = entry.pages[0];
+    const event = Object.assign(f.event(114, 0), { _x: entry.x, _y: entry.y, _pageIndex: 0,
+        _trigger: page.trigger, _priorityType: page.priorityType, _through: page.through });
+    map._events[114] = event;
+    map.fixtureEvents.push(event);
+    player._vehicleType = 'walk';
+    player.setPosition(26, 12);
+    player.reserveTransfer(19, 26, 12, 2, 0);
+    c.SceneManager.goto(c.Scene_Map);
+    c.SceneManager.changeScene();
+    c.DataManager.ready = c.ImageManager.ready = true;
+    c.SceneManager.updateScene();
+    await new Promise(setImmediate);
+    const scene = c.Graphics.app.stage;
+    scene._fadeDuration = scene._fadeOpacity = 0;
+    c.SceneManager.updateScene();
+    f.idleCallbacks.shift()();
+    c.SceneManager.updateScene();
+    frame();
+    await new Promise(setImmediate);
+    assert(scene._wqaFieldReady);
+
+    const delayed = new Map();
+    const immediate = c.setTimeout;
+    c.setTimeout = (callback, delay) => {
+        if (!delay) return immediate(callback);
+        delayed.set(callback, delay);
+        return callback;
+    };
+    c.clearTimeout = callback => delayed.delete(callback);
+    const advance = expected => {
+        const [callback, delay] = delayed.entries().next().value;
+        assert.equal(delay, expected);
+        delayed.delete(callback);
+        callback();
+        frame();
+    };
+    const readSelection = () => {
+        f.dispatchWindowEvent('keydown', { key: 'k', keyCode: 75 });
+        f.dispatchWindowEvent('keyup', { key: 'k' });
+        frame();
+    };
+    const events = data.events;
+    data.events = null; // Entry exists live, while the snapshot data is temporarily unavailable.
+    readSelection();
+    assert.equal(delayed.size, 1);
+    const priorSpeech = f.packets.filter(packet => packet.kind === 'fieldTarget' || packet.kind === 'fieldStatus').length;
+    advance(100);
+    scene._wqaTerrainWork = 1;
+    advance(200);
+    scene._wqaTerrainWork = 0;
+    assert.equal(f.packets.filter(packet => packet.kind === 'fieldTarget' || packet.kind === 'fieldStatus').length, priorSpeech);
+    data.events = events;
+    assert(captureWorld(c, false, undefined, scene));
+    advance(400);
+    const target = f.packets.findLast(packet => packet.kind === 'fieldTarget');
+    assert(target, JSON.stringify({ speech: f.packets.map(p => [p.kind,p.name]), requests: f.routePackets.length,
+        delayed: delayed.size, admitted: scene._wqaFieldReady }));
+    assert.match(formatSpeech(target), /1 of 1/);
+    assert.equal(delayed.size, 0);
+
+    data.events = null;
+    readSelection();
+    assert.equal(delayed.size, 1);
+    data.events = events;
+    readSelection();
+    assert.equal(delayed.size, 0, 'a new command cancels the old capture timer');
+    assert.match(formatSpeech(f.packets.findLast(packet => packet.kind === 'fieldTarget')), /1 of 1/);
+    console.log('Verified pending map capture retries, protected terrain work, cancellation and indexed selection readback.');
 }
 
 async function verifyVisibleChestBarriers(tilesets) {

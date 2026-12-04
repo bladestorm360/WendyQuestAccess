@@ -69,6 +69,8 @@ assert.equal(Atomics.load(word, 0), 0, 'wall initialization leaves the beacon ch
 assert(audio.play(scene, true, CUE.beaconPulse, 0.5, [1, 0, 0], () => ready, null, 'beacon'));
 run();
 assert.equal(messages.at(-1).cue, CUE.beaconPulse);
+assert.equal(messages.at(-1).gain, 1, '50 percent FFPR navigation volume is unity');
+assert.equal(messages.at(-1).navigation, true, 'only navigation may receive the HRTF boost');
 worker.emit('message', { epoch: messages.at(-1).epoch, status: 2 });
 audio.retire(scene, 'beacon');
 
@@ -77,6 +79,7 @@ run();
 const impact = messages.at(-1);
 assert.equal(impact.lane, 2);
 assert.equal(impact.cue, CUE.wallBump);
+assert.equal(impact.gain, 1);
 worker.emit('message', { epoch: impact.epoch, status: 2 });
 audio.retire(scene, 'bump');
 
@@ -87,6 +90,7 @@ assert.equal(audio.play(scene, true, CUE.wallBump, 0.5, [1, 0, 0], () => true, n
 run();
 const caveStop = messages.at(-1);
 assert.deepEqual([caveStop.lane, caveStop.cue, caveStop.gain, caveStop.pitch], [2, CUE.wallBump, 0.9, 0.8]);
+assert.equal(caveStop.navigation, undefined, 'the cave stop does not use the wall bump boost');
 worker.emit('message', { epoch: caveStop.epoch, status: 2 });
 assert.equal(Atomics.load(word, 2), caveStop.epoch);
 run();

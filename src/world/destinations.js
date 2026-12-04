@@ -259,9 +259,10 @@ function browse(state, snapshot, changes) {
     if (!items) return { status: 'No ' + (snapshot.eligibleObjects ? 'reachable ' : '') +
         'destinations in ' + CATEGORY_LABELS[state.category] };
     const selection = state.selections[state.category];
-    const target = items.find(item => item.id === selection) || items[0];
+    const index = Math.max(0, items.findIndex(item => item.id === selection));
+    const target = items[index];
     state.selections[state.category] = target.id;
-    return { target, category: changes.some(action => action.endsWith('Category')) ||
+    return { target, position: index + 1, total: items.length, category: changes.some(action => action.endsWith('Category')) ||
         (previousCategory && previousCategory !== state.category) ? CATEGORY_LABELS[state.category] : '' };
 }
 

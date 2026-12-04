@@ -7,17 +7,19 @@ def sha(file):
     with file.open('rb')as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('stage',type=Path);parser.add_argument('mirror',type=Path);args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('stage',type=Path);parser.add_argument('mirror',type=Path)
+    parser.add_argument('--source-game',type=Path,default=install.GAME);args=parser.parse_args()
+    source=install.check_path(args.source_game.resolve(strict=True))
     stage=args.stage.resolve(strict=True);base=args.mirror.resolve()
     if base.exists()or base.is_relative_to(ROOT)or base.drive.casefold()!='c:':raise ValueError('Use a fresh outside-Git C: mirror')
     base.mkdir(parents=True);game=base/'steamapps/common/Wendy Qu\u00ebst & manual';game.mkdir(parents=True)
     package=stage/'manual';exe=package/'WendyQuestAccessManual.exe';release=json.loads((stage/'release.json').read_text())
-    _,originals,_=install.read_recovery(install.GAME)
+    _,originals,_=install.read_recovery(source)
     for key in set(release['inputs'])|set(release['runtime'])|set(release['plan']['stock']):
         target=game/key;target.parent.mkdir(parents=True,exist_ok=True)
         if key in release['plan']['stock']:target.write_bytes(originals[Path(key)])
-        elif key=='WendyQuest.exe':shutil.copyfile(install.GAME/key,target)
-        else:os.link(install.GAME/key,target)
+        elif key=='WendyQuest.exe':shutil.copyfile(source/key,target)
+        else:os.link(source/key,target)
     manifest=base/'steamapps/appmanifest_3339970.acf'
     manifest.write_text(f'"appid" "3339970"\n"buildid" "26578620"\n"StateFlags" "4"\n"installdir" "{game.name}"\n',encoding='utf8')
     saves=game/'package.nw/save';saves.mkdir();(saves/'sentinel.rmmzsave').write_bytes(b'manual test save');(saves/'config.rmmzsave').write_bytes(b'manual test settings')

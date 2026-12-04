@@ -12,7 +12,8 @@ function structure(page) {
         if(!Number.isInteger(row.indent)||row.indent<0||row.indent>12){valid=false;break;}
         if(row.code===111)stack.push({index:i,indent:row.indent,otherwise:null});
         else if(row.code===411||row.code===412) {
-            const top=stack.at(-1);
+            // The retail NW.js 0.48.4 runtime predates Array.prototype.at.
+            const top=stack[stack.length-1];
             if(!top||top.indent!==row.indent||row.code===411&&top.otherwise!==null){valid=false;break;}
             if(row.code===411)top.otherwise=i;
             else {stack.pop();branches.set(top.index,{otherwise:top.otherwise,end:i});}

@@ -437,7 +437,8 @@ function verifySettings() {
         if (document.activeElement.textContent !== 'Mod sounds, on') throw Error('Sound defaults were not applied');
         const labels = Array.from(document.querySelectorAll('dialog button'), item => item.textContent);
         if (labels.some(label => label.startsWith('Preview '))) throw Error('Preview buttons leaked into Audio settings');
-        if (!labels.includes('Battle timing assist, on') || labels.some(label=>/cave/i.test(label)))
+        if (!labels.includes('Battle timing assist, on') || !labels.includes('Battle count-in, off') ||
+            labels.some(label=>/cave/i.test(label)))
             throw Error('Battle timing defaults or scoped cave controls are incorrect');
         const bumps = labels.indexOf('Wall bump, off');
         if (bumps < 1 || !labels[bumps - 1].startsWith('Increase wall volume') ||
@@ -463,7 +464,7 @@ function verifySettings() {
         choose('Decrease wall volume');
         settingsStep++;
     } else if (settingsStep === 12 && menuStatus() === 'Audio settings saved') {
-        if (document.activeElement.textContent !== 'Decrease wall volume, 55 percent') throw Error('Wall gain setting failed');
+        if (document.activeElement.textContent !== 'Decrease wall volume, 40 percent') throw Error('Wall gain setting failed');
         wallPreviewStarted = performance.now();
         preview('Preview wall tone on the left');
         settingsStep++;
@@ -488,6 +489,10 @@ function verifySettings() {
         preview('Preview beacon arrival');
         settingsStep++;
     } else if (settingsStep === 15 && menuStatus() === 'Preview uses stereo and rear pitch.') {
+        leavePreviews();
+        preview('Preview battle count-in');
+        settingsStep++;
+    } else if (settingsStep === 16 && menuStatus() === 'Preview uses stereo and rear pitch.') {
         leavePreviews();
         preview('Preview battle accuracy tone');
         settingsStep = 17;
@@ -3173,13 +3178,13 @@ def main():
                                                'Speak beacon destination on controller directions, on', 'Speak full path with beacon, on',
                                                'Bookmarks', 'Back'] or reloaded.get('battle') != ['Automatic perfect timing, on', 'Back'] or \
                 reloaded.get('navigationBindings') != ['Previous destination, Left bracket', 'Next destination, N'] or reloaded.get('audio') != [
-                    'Mod sounds, on', 'HRTF, off', 'Wall sounds, on', 'Decrease wall volume, 55 percent',
-                    'Increase wall volume, 55 percent', 'Wall bump, on', 'Decrease wall bump volume, 50 percent',
+                    'Mod sounds, on', 'HRTF, off', 'Wall sounds, on', 'Decrease wall volume, 40 percent',
+                    'Increase wall volume, 40 percent', 'Wall bump, on', 'Decrease wall bump volume, 50 percent',
                     'Increase wall bump volume, 50 percent', 'Footstep sounds, on', 'Decrease footstep volume, 50 percent',
-                    'Increase footstep volume, 50 percent', 'Navigation beacon, on', 'Decrease beacon volume, 65 percent',
-                    'Increase beacon volume, 65 percent', 'Battle timing assist, off',
+                    'Increase footstep volume, 50 percent', 'Navigation beacon, on', 'Decrease beacon volume, 50 percent',
+                    'Increase beacon volume, 50 percent', 'Battle timing assist, off', 'Battle count-in, off',
                     'Decrease battle timing volume, 65 percent', 'Increase battle timing volume, 65 percent'] or reloaded.get('soundscape') != [
-                    'Soundscape, on', 'Decrease volume, 35 percent', 'Exits, off']:
+                    'Soundscape, on', 'Decrease volume, 40 percent', 'Exits, off']:
             raise RuntimeError(f'NW settings did not survive restart in the isolated profile: {reloaded}')
         if reloaded.get('narration') != ['Cutscene descriptions, on', 'Decrease cutscene description volume, 55 percent',
                 'Increase cutscene description volume, 55 percent', 'Decrease cutscene description speed, 210 percent',

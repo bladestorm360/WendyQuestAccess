@@ -36,6 +36,8 @@ const { caveLootAction } = require('./puzzles/cave-loot');
 const { capturePatrolLine } = require('./puzzles/patrol-line-playback');
 const BROWSE = new Set(['previousDestination', 'nextDestination', 'previousCategory', 'nextCategory']);
 const ACTOR_RETRIES = 2;
+const CAPTURE_RETRY_MS = 100;
+const CAPTURE_RETRY_MAX_MS = 1000;
 const PATROL_HEADINGS = { 2: 'south', 4: 'west', 6: 'east', 8: 'north' };
 
 function routeBoundary(root, eventId, spoilers, edge, mode = 'walk') {
@@ -309,6 +311,7 @@ function createField(root, host, notifications, routeDiagnostics = () => {}) {
         if (!owner || owner.scene !== scene) return;
         if (admission) Atomics.store(admission, 0, 0);
         host.caveTiming?.cancelPlan?.(scene, stepping);
+        if (active?.captureTimer !== undefined) root.clearTimeout(active.captureTimer);
         active = null;
         scene._wqaRouteActive = false;
         scene._wqaInteractionDeferred = false;
@@ -343,6 +346,10 @@ function createField(root, host, notifications, routeDiagnostics = () => {}) {
                 preferences().speakBeaconDestination;
             record = { ...record, name: speakDestination ? job.label : record.name, directionsOnly: !speakDestination };
         }
+        const destinationRead = BROWSE.has(job.action) || job.action === 'currentDestination';
+        if (job.listIndex && destinationRead && host.speechPreferences?.()?.indexing === true &&
+            (record.kind === 'fieldTarget' || record.kind === 'fieldStatus' && job.destination?.saved))
+            record = { ...record, ...job.listIndex };
         record = puzzleSpeech(job,record);
         const publish=job.autoReadout && notifications.continue ? notifications.continue : notifications.open;
         speech = publish(record, () => (active === job || readout.current(job.readoutToken)) && ready(job.scene, moving) &&
@@ -1314,6 +1321,7 @@ function createField(root, host, notifications, routeDiagnostics = () => {}) {
         }
         const selected = owner.browser.selections[owner.browser.category];
         const result = browse(owner.browser, snapshot, job.changes);
+        job.listIndex = result.target && { position: result.position, total: result.total };
         job.quest = result.target?.quest;
         job.scene._wqaQuestNavigation = !!job.quest;
         if (!result.target) {
@@ -1429,9 +1437,18 @@ function createField(root, host, notifications, routeDiagnostics = () => {}) {
         const area = warningApproach(root.$gameMap, snapshot.x, snapshot.y, target.event ?? target.id);
         const motion = area ? null : captureMotion(root, host.graphics);
         if (!area && !motion) return status(job, [job.guide, 'Patrol timing is unavailable here.'].filter(Boolean).join(' '));
-        const terrain = snapshot.live ? snapshot : captureWorld(root);
-        if (!terrain) return status(job, 'Map information unavailable');
-        route(job, terrain, target, area, motion);
+        if (!snapshot.live) {
+            // The category change already selected its target. Keep that identity
+            // if a fresh terrain capture has to wait for a later ready frame.
+            const terrain = captureForRequest(job);
+            if (!terrain) {
+                job.changes = [];
+                return;
+            }
+            snapshot = terrain;
+        }
+        job.captureDelay = 0;
+        route(job, snapshot, target, area, motion);
     }
 
     function selectGuideTarget(target) {
@@ -1577,17 +1594,47 @@ function createField(root, host, notifications, routeDiagnostics = () => {}) {
                 discoveries: transfers.discoveries(island ? ground : current) } });
     }
 
+    function retryCapture(job) {
+        if (active !== job || job.captureTimer !== undefined) return;
+        // One timer belongs to the current command. Native control loss,
+        // movement or a new command can retire it before the next attempt.
+        job.scene._wqaInteractionDeferred = false;
+        job.captureDelay = Math.min(CAPTURE_RETRY_MAX_MS, job.captureDelay ? job.captureDelay * 2 : CAPTURE_RETRY_MS);
+        job.captureTimer = root.setTimeout(() => {
+            job.captureTimer = undefined;
+            if (active !== job) return;
+            if (ready(job.scene)) afterRender();
+            else retryCapture(job);
+        }, job.captureDelay);
+    }
+
+    function captureForRequest(job, ...args) {
+        // Keep retry ownership confined to snapshot acquisition. Replaying a
+        // failed route publication or native interaction could repeat an action.
+        try {
+            const snapshot = captureWorld(root, ...args);
+            if (snapshot) return snapshot;
+        } catch { /* A partially restored native snapshot can throw. */ }
+        retryCapture(job);
+        return null;
+    }
+
     function perform(job) {
         const movingReport = job.action === 'navigationReport';
-        if (active !== job || job.step || job.idle || !ready(job.scene, movingReport)) return;
+        if (active !== job || job.step || job.idle || job.captureTimer !== undefined) return;
+        if (!ready(job.scene, movingReport)) {
+            if (job.captureDelay) retryCapture(job);
+            return;
+        }
         if (navigationRequest(job) && inFlight) return;
         if (movingReport) return present(job, job.text, true);
         if (job.action === 'status') return status(job, job.text);
         const routing = job.action === 'directions';
         if (job.caveWalk) {
             if(job.caveWalk.solverToken && !solver.current(job.caveWalk.solverToken))return retire(job.scene);
-            const snapshot = captureWorld(root, true);
-            if (!snapshot) return status(job, 'Map information unavailable.');
+            const snapshot = captureForRequest(job, true);
+            if (!snapshot) return;
+            job.captureDelay = 0;
             job.performed = true;
             if (snapshot.map === 200 && snapshot.x === 20 && snapshot.y === 18) job.caveWalk.distractionCrossing = false;
             if (job.chase) {
@@ -1606,9 +1653,10 @@ function createField(root, host, notifications, routeDiagnostics = () => {}) {
         const bookmarks = host.bookmarks?.();
         const puzzleGuide = job.action === 'puzzleGuide';
         const questExitId = job.changes.length ? undefined : owner.browser.selections.quests;
-        const snapshot = captureWorld(root, filtering || routing && !timed || puzzleGuide, label, job.scene, bookmarks,
+        const snapshot = captureForRequest(job, filtering || routing && !timed || puzzleGuide, label, job.scene, bookmarks,
             false, preferences().spoilers === true, questExitId);
-        if (!snapshot) return status(job, 'Map information unavailable');
+        if (!snapshot) return;
+        if (!timed || snapshot.live) job.captureDelay = 0;
         airshipJourney.decorate(job.scene, snapshot, browser);
         if (navigationRequest(job)) snapshot.bookmarks = bookmarks;
         if (filtering && snapshot.objects.length) {
@@ -1673,7 +1721,7 @@ function createField(root, host, notifications, routeDiagnostics = () => {}) {
             renderOwner = null;
             const job = active;
             if (!job) return;
-            try { perform(job); } catch { status(job, 'Map information unavailable'); }
+            try { perform(job); } catch { retire(job.scene); }
         });
     }
 

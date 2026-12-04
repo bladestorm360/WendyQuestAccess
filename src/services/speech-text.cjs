@@ -9,6 +9,11 @@ function label(message) {
     return typeof message.name === 'string' && message.name.length <= MAX_TEXT ? message.name : '';
 }
 
+function destinationPosition({ position, total }) {
+    return Number.isSafeInteger(position) && Number.isSafeInteger(total) && position > 0 && position <= total ?
+        `${position} of ${total}` : '';
+}
+
 function describeSlot(message, prefix) {
     if (!Number.isInteger(message.slot) || message.slot < 1 || message.slot > 3) return '';
     const parts = [...prefix, `Save slot ${message.slot}`];
@@ -59,8 +64,13 @@ function formatSpeech(message) {
             break;
         case 'deletePrompt':
         case 'fileLabel':
-        case 'controllerStatus':
-        case 'fieldStatus': text = label(message); break;
+        case 'controllerStatus': text = label(message); break;
+        case 'fieldStatus': {
+            const name = label(message);
+            const position = destinationPosition(message);
+            text = name && (position ? `${name} ${position}.` : name);
+            break;
+        }
         case 'mapDescription':
             limit = 512;
             text = typeof message.description === 'string' && message.description.length <= limit ? message.description : '';
@@ -133,7 +143,8 @@ function formatSpeech(message) {
             if (message.handoff === true) offsets.push('route stops at a floor event');
             if (message.outOfReach === true) offsets.push('out of reach');
             text = message.patrolBearing === true ? offsets.join(', ') || 'Very close.' :
-                name && [category, name, message.directionsObtained === true ? 'already obtained directions' : '', ...offsets].filter(Boolean).join(', ');
+                name && [category, name, destinationPosition(message),
+                    message.directionsObtained === true ? 'already obtained directions' : '', ...offsets].filter(Boolean).join(', ');
             break;
         }
         case 'timedDirections': {

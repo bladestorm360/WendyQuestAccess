@@ -11,6 +11,8 @@ const { SOUNDSCAPE, normalizeSoundscape } = require('./soundscape-preferences');
 const { createBookmarkMenu } = require('./bookmark-menu');
 const { createSecretIslandMenu, secretIslandAvailable } = require('./secret-island');
 const { HIT_NOTE_PITCH } = require('../battle/timing-cues');
+const { OFFSET_LIMIT_MS } = require('../battle/timing-count-in');
+const calibration = require('../battle/timing-calibration');
 
 const LABELS = Object.freeze({ settings: 'Open mod settings', repeat: 'Repeat dialogue',
     puzzleGuide: 'Start or review puzzle guidance', puzzleStop: 'Stop puzzle guidance',
@@ -25,7 +27,7 @@ const AUDIO_PREVIEWS = [
     ['behind', [0, 0, -1]], ['above', [0, 1, 0]]
 ];
 const audioGroup = group => group === 'audio' || group === 'audioPreviews' ||
-    group === 'soundscape' || group === 'soundscapeCategory' || group === 'secretIsland';
+    group === 'soundscape' || group === 'soundscapeCategory' || group === 'secretIsland' || group === 'battleCalibration';
 
 function normalizeAudio(value) {
     const volume = value?.wallVolume;
@@ -35,17 +37,20 @@ function normalizeAudio(value) {
     const caveVolume = value?.caveVolume;
     const battleVolume = value?.battleTimingVolume;
     return { enabled: value?.enabled !== false, hrtf: value?.hrtf !== false, wall: value?.wall === true,
-        wallVolume: Number.isInteger(volume) && volume >= 0 && volume <= 100 ? volume : 65,
+        wallVolume: Number.isInteger(volume) && volume >= 0 && volume <= 100 ? volume : 50,
         wallBump: value?.wallBump === true,
         wallBumpVolume: Number.isInteger(wallBumpVolume) && wallBumpVolume >= 0 && wallBumpVolume <= 100 ? wallBumpVolume : 50,
         footsteps: value?.footsteps === true,
         footstepVolume: Number.isInteger(footstepVolume) && footstepVolume >= 0 && footstepVolume <= 100 ? footstepVolume : 50,
         beacon: value?.beacon === true,
-        beaconVolume: Number.isInteger(beaconVolume) && beaconVolume >= 0 && beaconVolume <= 100 ? beaconVolume : 65,
+        beaconVolume: Number.isInteger(beaconVolume) && beaconVolume >= 0 && beaconVolume <= 100 ? beaconVolume : 50,
         // Unset timing preferences default on. A saved false remains off.
         caveTiming: value?.caveTiming !== false,
         caveVolume: Number.isInteger(caveVolume) && caveVolume >= 0 && caveVolume <= 100 ? caveVolume : 65,
         battleTiming: value?.battleTiming !== false,
+        battleCountIn: value?.battleCountIn === true,
+        battleTimingOffset: Number.isInteger(value?.battleTimingOffset) && Math.abs(value.battleTimingOffset) <= OFFSET_LIMIT_MS ?
+            value.battleTimingOffset : 0,
         battleTimingVolume: Number.isInteger(battleVolume) && battleVolume >= 0 && battleVolume <= 100 ? battleVolume : 65,
         soundscape: normalizeSoundscape(value?.soundscape),
         narration: normalizeNarration(value?.narration) };
@@ -84,6 +89,7 @@ function createSettingsMenu(root, host) {
     let loading = true;
     let saving = false;
     let resumeOnFocus = null;
+    let calibrationRun = null;
     const down = new Set();
     const held = new Set();
     const touching = new Set();
@@ -165,7 +171,7 @@ function createSettingsMenu(root, host) {
         if (session === owner) owner.status.textContent = message;
     }
 
-    function change(owner, next, selection, key = 'keyboard', failure) {
+    function change(owner, next, selection, key = 'keyboard', failure, savedMessage) {
         if (loading || saving) return false;
         const isController = key === 'controller';
         const isNavigation = key === 'navigation';
@@ -211,7 +217,7 @@ function createSettingsMenu(root, host) {
         refresh(`Saving ${subject.toLowerCase()}`);
         storage.save(next, key).then(() => {
             saving = false;
-            if (owner && owner.group === origin) status(owner, `${subject} saved`);
+            if (owner && owner.group === origin) status(owner, savedMessage || `${subject} saved`);
         }, () => {
             saving = false;
             apply(previous);
@@ -347,12 +353,12 @@ function createSettingsMenu(root, host) {
         (selection==='descriptionVoice'?descriptionVoice:selection === 'language' ? languageButton : focused).focus();
     }
 
-    function previewAudio(owner, bearing, cue, gain, pitch) {
+    function previewAudio(owner, bearing, cue, gain, pitch, timing) {
         if (loading || saving) return;
         if (!audio.enabled) return status(owner, 'Mod sounds are off.');
         if (gain === 0) return status(owner, 'This cue’s volume is zero.');
         status(owner, 'Preparing audio preview.');
-        if (!host.previewAudio(owner, audio.hrtf, bearing, text => status(owner, text), cue, gain, pitch)) status(owner, '');
+        if (!host.previewAudio(owner, audio.hrtf, bearing, text => status(owner, text), cue, gain, pitch, timing)) status(owner, '');
     }
 
     function showSoundscape(owner, selection = 'enabled', category = '') {
@@ -382,7 +388,7 @@ function createSettingsMenu(root, host) {
         if (category) {
             for (const [name, cue] of SOUNDSCAPE[category].previews) {
                 button(owner, 'Preview ' + name.toLowerCase(), () =>
-                    previewAudio(owner, [0, 0, 1], cue, prefs.volume * value.volume / 10000));
+                    previewAudio(owner, [0, 0, 1], cue, prefs.volume * value.volume / 5000));
             }
             button(owner, 'Back', () => showSoundscape(owner, category));
         } else {
@@ -435,6 +441,8 @@ function createSettingsMenu(root, host) {
                 update('beaconRaise', { ...audio, beaconVolume: Math.min(100, audio.beaconVolume + 10) })),
             battleTiming: button(owner, `Battle timing assist, ${audio.battleTiming ? 'on' : 'off'}`, () =>
                 update('battleTiming', { ...audio, battleTiming: !audio.battleTiming })),
+            battleCountIn: button(owner, `Battle count-in, ${audio.battleCountIn ? 'on' : 'off'}`, () =>
+                update('battleCountIn', { ...audio, battleCountIn: !audio.battleCountIn })),
             battleLower: button(owner, `Decrease battle timing volume, ${audio.battleTimingVolume} percent`, () =>
                 update('battleLower', { ...audio, battleTimingVolume: Math.max(0, audio.battleTimingVolume - 10) })),
             battleRaise: button(owner, `Increase battle timing volume, ${audio.battleTimingVolume} percent`, () =>
@@ -442,6 +450,15 @@ function createSettingsMenu(root, host) {
             narration: button(owner, `Cutscene descriptions, ${audio.narration.enabled ? 'on' : 'off'}`, () =>
                 update('narration', { ...audio, narration: { ...audio.narration, enabled: !audio.narration.enabled } }))
         };
+        if (audio.battleCountIn) {
+            const offset = audio.battleTimingOffset;
+            const label = offset ? `${Math.abs(offset)} milliseconds ${offset < 0 ? 'early' : 'late'}` : 'zero milliseconds';
+            items.battleEarlier = button(owner, `Move battle strike earlier, ${label}`, () =>
+                update('battleEarlier', { ...audio, battleTimingOffset: Math.max(-OFFSET_LIMIT_MS, offset - 10) }));
+            items.battleLater = button(owner, `Move battle strike later, ${label}`, () =>
+                update('battleLater', { ...audio, battleTimingOffset: Math.min(OFFSET_LIMIT_MS, offset + 10) }));
+            items.battleCalibrate = button(owner, 'Calibrate battle count-in', () => showCalibration(owner));
+        }
         for (const [key, label, step, min, max] of [
             ['volume', 'cutscene description volume', 10, 0, 100],
             ['playbackPercent', 'cutscene description speed', 10, NARRATION_SPEED.min, NARRATION_SPEED.max]
@@ -465,6 +482,54 @@ function createSettingsMenu(root, host) {
         showAudio(owner, 'audioPreviews');
     }
 
+    function endCalibration(owner) {
+        if (calibrationRun?.owner !== owner) return;
+        root.clearTimeout(calibrationRun.timer);
+        calibrationRun = null;
+        host.audioStop(owner.scene);
+    }
+
+    function leaveCalibration(owner) {
+        endCalibration(owner);
+        showAudio(owner, 'battleCalibrate');
+    }
+
+    function showCalibration(owner) {
+        if (loading || saving || !audio.enabled || !audio.battleTimingVolume)
+            return status(owner, 'Turn on mod sounds and raise battle timing volume to calibrate.');
+        owner.group = 'battleCalibration';
+        owner.heading.textContent = 'Battle count-in calibration';
+        owner.contents.textContent = '';
+        const tap = button(owner, 'Tap to the beat', () => {
+            if (calibrationRun?.owner === owner && calibrationRun.presses.length < 32)
+                calibrationRun.presses.push(Date.now());
+        });
+        button(owner, 'Back', () => leaveCalibration(owner));
+        tap.focus();
+        status(owner, 'Listen to four beats, then press settings Confirm on every beat.');
+        const duration = calibration.START_MS + (calibration.BEATS - 1) * calibration.INTERVAL_MS;
+        const strikeAt = Date.now() + duration;
+        const run = calibrationRun = { owner, beats: calibration.beatTimes(strikeAt), presses: [], timer: undefined };
+        const plan = { strikeAt, ticks: calibration.BEATS - 1, interval: calibration.INTERVAL_MS, metronome: true };
+        const started = host.previewAudio(owner, audio.hrtf, [0, 0, 1], message => {
+            if (calibrationRun !== run || message !== 'Mod audio output unavailable.') return;
+            leaveCalibration(owner);
+            status(owner, message);
+        }, 'battlePower', audio.battleTimingVolume / 100, HIT_NOTE_PITCH, plan);
+        if (!started) {
+            leaveCalibration(owner);
+            return status(owner, 'Mod audio output unavailable.');
+        }
+        run.timer = root.setTimeout(() => {
+            if (calibrationRun !== run || session !== owner || owner.group !== 'battleCalibration') return;
+            const result = calibration.analyse(run.beats, run.presses);
+            const message = calibration.describe(result);
+            leaveCalibration(owner);
+            if (!result.ok) return status(owner, message);
+            change(owner, { ...audio, battleTimingOffset: result.offset }, 'battleCalibrate', 'audio', undefined, message);
+        }, duration + 250);
+    }
+
     function showAudioPreviews(owner) {
         owner.group = 'audioPreviews';
         owner.selected = null;
@@ -484,6 +549,8 @@ function createSettingsMenu(root, host) {
         button(owner, 'Preview beacon arrival', () => preview([0, 0, 1], 'beaconArrival', audio.beaconVolume / 100));
         button(owner, 'Preview battle power tone', () => preview([0, 0, 1], 'battlePower', audio.battleTimingVolume / 100, HIT_NOTE_PITCH));
         button(owner, 'Preview battle accuracy tone', () => preview([0, 0, 1], 'battleAccuracy', audio.battleTimingVolume / 100, HIT_NOTE_PITCH));
+        button(owner, 'Preview battle count-in', () => previewAudio(owner, [0, 0, 1], 'battlePower',
+            audio.battleTimingVolume / 100, HIT_NOTE_PITCH, { strikeIn: 700, ticks: 2, interval: 250 }));
         for (const [direction, bearing] of AUDIO_PREVIEWS) {
             button(owner, `Preview ${direction}`, () => preview(bearing));
         }
@@ -705,6 +772,7 @@ function createSettingsMenu(root, host) {
         else if (owner.group === 'bookmarks') bookmarks.back(owner);
         else if (owner.unbinding) showController(owner);
         else if (owner.group === 'audioPreviews') leaveAudioPreviews(owner);
+        else if (owner.group === 'battleCalibration') leaveCalibration(owner);
         else if (owner.group === 'soundscapeCategory') showSoundscape(owner, owner.category);
         else if (owner.group === 'soundscape') {
             host.audioStop(owner.scene);
@@ -749,6 +817,7 @@ function createSettingsMenu(root, host) {
         if (!session || session.scene !== scene) return;
         const retired = session;
         bookmarks.retire(retired);
+        endCalibration(retired);
         for (const pressed of down) held.add(pressed);
         host.audioStop(scene);
         host.retireSpeechSilence();

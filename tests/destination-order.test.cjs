@@ -47,7 +47,13 @@ assert.equal(browse(tied,tie,[]).target,a,'native order breaks equal-distance ti
 tie.objects=[c,a,near];assert.equal(browse(tied,tie,['nextDestination']).target,c,'new snapshots retain the entered order');
 
 const bounded=createDestinationBrowser(),large={...view,x:0,objects:Array.from({length:512},(_,n)=>({id:n,category:'objects',x:n,y:0}))};
-browse(bounded,large,[]);const at=performance.now();let peak=0;
+const first = browse(bounded, large, []);
+const last = browse(bounded, large, ['previousDestination']);
+assert.deepEqual([first.position, first.total, last.position, last.total], [1, 512, 512, 512]);
+const { formatSpeech } = require('../src/services/speech-text.cjs');
+assert.equal(formatSpeech({ kind: 'fieldTarget', name: 'Last door', position: last.position, total: last.total }),
+    'Last door, 512 of 512');
+const at=performance.now();let peak=0;
 for(let n=0;n<200;n++){large.x=n;const start=performance.now();browse(bounded,large,[]);peak=Math.max(peak,performance.now()-start);}
 assert.equal(Object.values(bounded.orders).reduce((sum,ids)=>sum+ids.length,0),512);
 console.log('Verified nearest category entry, stable movement/route order, per-entry re-ranking, cycling/wrap, native ties and dynamic IDs.');

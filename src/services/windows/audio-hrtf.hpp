@@ -12,7 +12,7 @@ namespace wqa::audio {
 class Hrtf {
 #define WQA_AL(X) X(alcGetProcAddress) X(alcIsExtensionPresent) X(alcCreateContext) X(alcDestroyContext) \
     X(alcCloseDevice) X(alcGetIntegerv) X(alcGetString) X(alGenBuffers) X(alBufferData) X(alGenSources) \
-    X(alSourcei) X(alSourcef) X(alSource3f) X(alSourcePlay) X(alSourceStop) X(alDistanceModel) X(alGetError)
+    X(alSourcei) X(alSourcef) X(alSource3f) X(alSourcePlay) X(alSourceStop) X(alDistanceModel) X(alGetError) X(alListenerf)
 #define FIELD(name) decltype(&::name) name##_ = nullptr;
     WQA_AL(FIELD)
 #undef FIELD
@@ -110,14 +110,20 @@ public:
         alDistanceModel_(AL_NONE);
         alGenSources_(1, &source_);
         alSourcei_(source_, AL_SOURCE_RELATIVE, AL_TRUE);
+        alSourcef_(source_, AL_MAX_GAIN, 4.0f);
         available_ = alGetError_() == AL_NO_ERROR && ready();
         return available_;
     }
 
     template<class Ready>
-    bool render(Stereo& output, Cue cue, Bearing p, double gain, Ready ready, double rate_scale = 1.0) {
+    bool render(Stereo& output, Cue cue, Bearing p, double gain, Ready ready, double rate_scale = 1.0,
+                bool navigation = false) {
         if (!available_ || !ready()) return false;
         alSourceStop_(source_);
+        // Apply FFPR's output boost only to navigation. The reused loopback
+        // context may render a battle or cave cue immediately afterward.
+        alListenerf_(AL_GAIN, navigation ? 2.0f : 1.0f);
+        if (navigation && cue == Cue::wall_bump) gain *= 2.0;
         alSourcei_(source_, AL_BUFFER, static_cast<ALint>(buffers_[static_cast<int>(cue)]));
         alSource3f_(source_, AL_POSITION, static_cast<float>(p.right), static_cast<float>(p.up), static_cast<float>(-p.forward));
         alSourcef_(source_, AL_GAIN, static_cast<float>(gain));

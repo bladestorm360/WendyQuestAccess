@@ -37,7 +37,7 @@ const stock = {
     windows: { 'Window_MapName.prototype': ['open', 'close', 'update', 'updateFadeIn', 'updateFadeOut'] }
 };
 
-function fixture(data, failSave = false, navigation) {
+function fixture(data, failSave = false, navigation, speechPreferences) {
     const trace = [];
     const bitmapCallbacks = [];
     const idleCallbacks = [];
@@ -190,11 +190,11 @@ function fixture(data, failSave = false, navigation) {
             unref() {}
         } };
     }
-    if (navigation) c.indexedDB = {
+    if (navigation || speechPreferences) c.indexedDB = {
         open() {
             const entry = { result: { transaction: () => ({ objectStore: () => ({
                 get(key) {
-                    const read = { result: key === 'navigation' ? navigation : undefined };
+                    const read = { result: key === 'navigation' ? navigation : key === 'speech' ? speechPreferences : undefined };
                     queueMicrotask(() => read.onsuccess());
                     return read;
                 }
