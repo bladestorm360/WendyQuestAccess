@@ -1,6 +1,6 @@
 # WendyQuest project memory
 
-December 4 tester follow-up. The owner approved a narrow capture fix with silent retries, destination indexing under Menu indexing, FFPR navigation default levels and the PR #2 count-in as a default-off option after phase retirement was corrected. Rebuild the online updater and matching manual package. [Checkpoint and evidence](docs/release.md#december-4-tester-follow-up)
+December 4 tester follow-up. Source `10d9df0` includes silent pathfinder retries and the retail compatibility fix, destination indexing, FFPR navigation defaults, and a default-off battle count-in with phase retirement. V1.0.1 setup and manual packages are staged locally. Pinned-runtime, all-map, native audio, isolated installer and exact Defender checks passed. The production Steam target was absent. The public latest release is V1.0.0. [Checkpoint, hashes and evidence](docs/release.md#december-4-tester-follow-up)
 
 December 3 **tester PR review complete**. V1.0's older-runtime `Array.at()` exception reproduced with archived Crispy Ruins data and a world-map state. Map 016 geometry matches the release plan. The one-line PR #3 change restored snapshots in the offline fixture, passed the 239-map audit and preserved the closed-door result. The record covers all four PRs, the independent audio and indexing recommendations, and the tester's targeted retest. [Review and evidence](docs/release.md#december-3-tester-pull-request-review)
 

@@ -50,7 +50,7 @@ def unpack(archive, destination):
                 shutil.copyfileobj(source, output, 128 * 1024)
 
 
-def fixture(runtime, installed):
+def fixture(runtime, installed, simulated_resize=False, watchdog=24):
     app = runtime / 'package.nw'
     app.mkdir()
     pixi = installed / PIXI_REL
@@ -624,7 +624,7 @@ const interval = setInterval(() => {
             tap('Escape');
             tap('Escape');
             choose('Audio');
-            const audio = Array.from(document.querySelectorAll('dialog button')).slice(0, 17).map(item => item.textContent);
+            const audio = Array.from(document.querySelectorAll('dialog button')).slice(0, 18).map(item => item.textContent);
             const narration = Array.from(document.querySelectorAll('dialog button'))
                 .map(button => button.textContent).filter(line => /Cutscene descriptions|cutscene description/i.test(line));
             choose('Soundscape');
@@ -2962,10 +2962,29 @@ require('./production-audio-worker.cjs');
                                     for key, data, width, height in inputs},
         'walking': {'hash': catalog_hash, 'catalog': catalog}
     }), encoding='utf8')
+    if simulated_resize or watchdog != 24:
+        script = app / 'run.js'
+        original = script.read_text(encoding='utf8')
+    if simulated_resize:
+        native_resize = "window.addEventListener('resize', updatedViewport);\nnw.Window.get().resizeTo(440, 320);\nGraphics._wqaFinishResize(transition, true, 440, 320);"
+        if original.count(native_resize) != 1:
+            raise ValueError('Missing fixture viewport handoff')
+        # Noninteractive Windows sessions need an explicit viewport signal.
+        # The production markers still check all four dimensions and wait for render.
+        simulated = ("Object.defineProperty(window, 'innerWidth', { value: 440, configurable: true });\n"
+                     "Object.defineProperty(window, 'innerHeight', { value: 320, configurable: true });\n"
+                     "Graphics._wqaFinishResize(transition, true, 440, 320);\nupdatedViewport();")
+        original = original.replace(native_resize, simulated)
+    if watchdog != 24:
+        if original.count('}, 24000);') != 1:
+            raise ValueError('Missing NW fixture watchdog')
+        original = original.replace('}, 24000);', f'}}, {watchdog * 1000});')
+    if simulated_resize or watchdog != 24:
+        script.write_text(original, encoding='utf8')
     return app / 'receipt.json'
 
 
-def run_fixture(launch, runtime, environment):
+def run_fixture(launch, runtime, environment, watchdog=24):
     # Chromium children can keep inherited pipes open after a timed-out
     # parent. File redirection and a tree-scoped stop give the fixture a
     # finite timeout even when native audio does not shut down.
@@ -2975,7 +2994,7 @@ def run_fixture(launch, runtime, environment):
         try:
             # Leave startup margin beyond the in-app24-second watchdog so
             # its decisive receipt survives a cold Chromium launch.
-            code = process.wait(timeout=40)
+            code = process.wait(timeout=watchdog + 16)
         except subprocess.TimeoutExpired as failure:
             if process.poll() is None:
                 taskkill = Path(os.environ['SystemRoot']) / 'System32' / 'taskkill.exe'
@@ -2996,13 +3015,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--archive', type=Path, required=True)
     parser.add_argument('--installed', type=Path, required=True)
+    parser.add_argument('--simulated-resize', action='store_true',
+                        help='Use a fixture viewport handoff in a noninteractive Windows session')
+    parser.add_argument('--watchdog-seconds', type=int, choices=range(24, 91), default=24,
+                        metavar='24..90', help='Finite in-app fixture deadline with resource throttling')
     parser.add_argument('--scratch-root', type=Path, required=True,
                         help='Existing workspace scratch directory outside every Git tree')
     args = parser.parse_args()
     temp_base = args.scratch_root.resolve(strict=True)
     if not temp_base.is_dir() or any((parent / '.git').exists() for parent in (temp_base, *temp_base.parents)):
         parser.error('The scratch directory must be outside every Git tree')
-    with tempfile.TemporaryDirectory(prefix='wendy-nw-fixture-', dir=temp_base) as name:
+    with tempfile.TemporaryDirectory(prefix='wendy-nw-fixture-', dir=temp_base, ignore_cleanup_errors=True) as name:
         runtime = Path(name).resolve()
         if runtime.parent != temp_base or runtime.is_relative_to(ROOT):
             raise ValueError('Offline fixture must stay outside the repository')
@@ -3010,10 +3033,10 @@ def main():
         for module in ('nw.dll', 'nw_elf.dll', 'node.dll'):
             print(module, 'matches installed' if sha(runtime / module) == sha(args.installed / module)
                   else 'differs from installed', flush=True)
-        receipt = fixture(runtime, args.installed)
+        receipt = fixture(runtime, args.installed, args.simulated_resize, args.watchdog_seconds)
         launch = [str(runtime / 'nw.exe'), f'--user-data-dir={runtime / "profile"}']
         environment = {**os.environ, 'SDL_AUDIO_DRIVER': 'dummy', 'TEMP': str(runtime), 'TMP': str(runtime)}
-        result, errors = run_fixture(launch, runtime, environment)
+        result, errors = run_fixture(launch, runtime, environment, args.watchdog_seconds)
         if not receipt.exists():
             raise RuntimeError(f'NW exited {result} without a receipt: {errors!r}')
         data = json.loads(receipt.read_text(encoding='utf8'))
@@ -3095,17 +3118,17 @@ def main():
             'quest-detail-key': 'Synthetic quest. A shown clue. 1 of 2',
             'quest-detail': 'Synthetic quest. A shown clue. 1 of 2',
             'quest-restore-focus': 'Quest objective. Recovered clue. 0 of 1',
-            'quest-nav-target': 'Quests, Synthetic quest anchor, 2 east',
+            'quest-nav-target': 'Quests, Synthetic quest anchor, 1 of 1, 2 east',
             'quest-nav-route': '1 east. face east.',
             'quest-nav-unavailable': 'Selected destination is unavailable',
             'bookmark-route': '1 north.',
-            'bookmark-browse': 'Bookmarks, Return marker, 1 north',
+            'bookmark-browse': 'Bookmarks, Return marker, 1 of 1, 1 north',
             'bookmark-arrival': 'Arrived.',
-            'bookmark-entity': 'Objects, Synthetic quest anchor, 2 east',
+            'bookmark-entity': 'Objects, Synthetic quest anchor, 1 of 1, 2 east',
             'cross-map-entrance': '1 east, take exit to Starting shore.',
-            'cross-map-event': 'Events, Scene trigger, 1 east',
+            'cross-map-event': 'Events, Scene trigger, 1 of 1, 1 east',
             'cross-map-event-route': 'Move east to activate.',
-            'cross-map-browse': 'Bookmarks, Return marker. Saved on another map, on foot.',
+            'cross-map-browse': 'Bookmarks, Return marker. Saved on another map, on foot. 1 of 1.',
             'cross-map-next': '1 east, take exit to Connecting shore.',
             'cross-map-arrived': 'You are here.',
             'nvda-caption': 'A momentum crystal bounces, then vanishes in a starburst.',
@@ -3166,7 +3189,7 @@ def main():
         versions = data['versions']
         receipt.unlink()
         receipt.with_suffix('.json.restart').touch()
-        restarted, _ = run_fixture(launch, runtime, environment)
+        restarted, _ = run_fixture(launch, runtime, environment, args.watchdog_seconds)
         reloaded = json.loads(receipt.read_text(encoding='utf8')) if receipt.exists() else {}
         if restarted or not reloaded.get('speechRestored') or reloaded.get('bindings') != ['Open mod settings, V', 'Repeat dialogue, T',
                 'Start or review puzzle guidance, Shift+U', 'Stop puzzle guidance, Ctrl+U'] or \
@@ -3212,7 +3235,8 @@ def main():
         print(f'Verified Chromium idle playback and wake retirement. Mock field idle output observed at {idle_ms:.1f} ms.')
         print(f'Verified cutscene clip decode, volume, rate, delay until visible movement, and transfer retirement. '
               f'Throttled progress observed after {narration_ms:.1f} ms with 40 ms polling.')
-        print(f"Verified hidden window resize, settings, dialogue repeat and route worker in NW {versions.get('nw', VERSION)}, "
+        viewport = 'simulated viewport handoff' if args.simulated_resize else 'hidden window resize'
+        print(f"Verified {viewport}, settings, dialogue repeat and route worker in NW {versions.get('nw', VERSION)}, "
               f"Node {versions['node']}, modules ABI {versions['modules']}.")
         print(f'Throttled synthetic cold browse submission {browse_submit_ms:.1f} ms, speech receipt '
               f'{browse_receipt_ms:.1f} ms with 40 ms polling, warm route submission {submit_ms:.1f} ms.')
